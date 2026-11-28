@@ -17,6 +17,11 @@ import {
   isVisualEmbeddingEnabled,
   visualEmbeddingModel,
 } from '../ai/visual_embedding';
+import {
+  isLocalVisualEmbeddingEnabled,
+  isSupportedLocalVisualEmbeddingType,
+  localVisualEmbeddingModel,
+} from '../ai/local_visual_embedding';
 
 /** Matches the client-side cap in the Flutter app. */
 const MAX_PHOTOS = 5;
@@ -427,6 +432,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
           let classificationMediaId: string | null = null;
           let firstMediaId: string | null = null;
           const visualEmbeddingsEnabled = isVisualEmbeddingEnabled();
+          const localVisualEmbeddingsEnabled = isLocalVisualEmbeddingEnabled();
           for (const [index, file] of files.entries()) {
             const media = await client.query(
               `INSERT INTO report_media
@@ -453,6 +459,21 @@ export default async function reportRoutes(fastify: FastifyInstance) {
                   mediaId,
                   supported ? 'PENDING' : 'SKIPPED',
                   visualEmbeddingModel(),
+                  supported ? null : 'UNSUPPORTED_IMAGE_TYPE',
+                ],
+              );
+            }
+            if (localVisualEmbeddingsEnabled && mediaId) {
+              const supported = isSupportedLocalVisualEmbeddingType(file.mimetype);
+              await client.query(
+                `INSERT INTO report_local_visual_embeddings
+                   (report_id, media_id, status, model_name, error_code)
+                 VALUES ($1, $2, $3, $4, $5)`,
+                [
+                  reportId,
+                  mediaId,
+                  supported ? 'PENDING' : 'SKIPPED',
+                  localVisualEmbeddingModel(),
                   supported ? null : 'UNSUPPORTED_IMAGE_TYPE',
                 ],
               );

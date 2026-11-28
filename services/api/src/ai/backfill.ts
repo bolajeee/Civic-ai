@@ -12,6 +12,11 @@ import {
   supportedVisualEmbeddingTypes,
   visualEmbeddingModel,
 } from './visual_embedding';
+import {
+  isLocalVisualEmbeddingEnabled,
+  localVisualEmbeddingModel,
+  supportedLocalVisualEmbeddingTypes,
+} from './local_visual_embedding';
 
 /**
  * Queues AI work for reports that predate the feature flags.
@@ -35,6 +40,10 @@ export async function backfillAiJobs(logger: FastifyBaseLogger): Promise<void> {
     if (isVisualEmbeddingEnabled()) {
       const queued = await enqueueMissingVisualEmbeddings();
       if (queued > 0) logger.info({ queued }, 'Backfilled visual embedding jobs');
+    }
+    if (isLocalVisualEmbeddingEnabled()) {
+      const queued = await enqueueMissingLocalVisualEmbeddings();
+      if (queued > 0) logger.info({ queued }, 'Backfilled local visual embedding jobs');
     }
     if (isSeverityEnabled()) {
       const queued = await enqueueMissingSeverities();
@@ -60,6 +69,33 @@ export async function enqueueMissingVisualEmbeddings(): Promise<number> {
      )
      ON CONFLICT (media_id) DO NOTHING`,
     [visualEmbeddingModel(), supportedVisualEmbeddingTypes()],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Keyed by (media, model): switching AI_LOCAL_IMAGE_EMBEDDING_MODEL queues
+ * every photo again under the new name, so no report is left with a vector
+ * from another model's space. Free to run (no API spend), but CPU-heavy on a
+ * large catalogue.
+ */
+export async function enqueueMissingLocalVisualEmbeddings(): Promise<number> {
+  const result = await query(
+    `INSERT INTO report_local_visual_embeddings
+       (report_id, media_id, status, model_name, error_code)
+     SELECT m.report_id, m.id,
+       CASE WHEN m.media_type = ANY($2::text[]) THEN 'PENDING' ELSE 'SKIPPED' END,
+       $1::text,
+       CASE WHEN m.media_type = ANY($2::text[]) THEN NULL ELSE 'UNSUPPORTED_IMAGE_TYPE' END
+     FROM report_media m
+     -- $1 is cast at every use: pg sends parameters untyped, and Postgres
+     -- refuses one parameter inferred as two types (42P08).
+     WHERE NOT EXISTS (
+       SELECT 1 FROM report_local_visual_embeddings e
+       WHERE e.media_id = m.id AND e.model_name = $1::text
+     )
+     ON CONFLICT (media_id, model_name) DO NOTHING`,
+    [localVisualEmbeddingModel(), supportedLocalVisualEmbeddingTypes()],
   );
   return result.rowCount ?? 0;
 }

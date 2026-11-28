@@ -19,6 +19,7 @@
     "@fastify/jwt": "^10.2.2",
     "@fastify/multipart": "^10.1.1",
     "@fastify/rate-limit": "^10.3.0",
+    "@huggingface/transformers": "4.3.2",
     "@supabase/supabase-js": "^2.116.0",
     "bcrypt": "^6.0.0",
     "dotenv": "^17.4.2",
@@ -31,6 +32,7 @@
     "@types/bcrypt": "^6.0.0",
     "@types/node": "^26.4.1",
     "@types/pg": "^8.23.1",
+    "sharp": "0.35.5",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2"
   }
