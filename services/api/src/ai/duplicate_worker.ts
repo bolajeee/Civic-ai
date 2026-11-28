@@ -168,9 +168,12 @@ async function searchDuplicates(reportId: string): Promise<void> {
          ON ce.report_id = c.id
         AND ce.embedding_type = 'SEMANTIC_TEXT'
         AND ce.status = 'COMPLETED'
+       -- The clamp sits inside MAX. GREATEST ignores NULLs, so clamping the
+       -- aggregate turned "no visual vectors" into -1, which skipped the
+       -- no-visual fallback weights and capped such reports at 0.7.
        LEFT JOIN LATERAL (
-         SELECT LEAST(1, GREATEST(-1,
-           MAX(1 - (candidate_visual.embedding <=> report_visual.embedding))))
+         SELECT MAX(LEAST(1, GREATEST(-1,
+           1 - (candidate_visual.embedding <=> report_visual.embedding))))
            AS visual_similarity
          FROM report_visual_embeddings report_visual
          JOIN report_visual_embeddings candidate_visual

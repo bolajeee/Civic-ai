@@ -128,6 +128,11 @@ test('duplicate search records the shadow similarity without changing the score'
   assert.deepEqual(next?.params, [false, 'Xenova/clip-vit-base-patch32']);
   const search = calls.find((call) => call.sql.includes('AS candidate_id'));
   assert.match(String(search?.sql), /report_shadow\.model_name = \$4::text/);
+  // Clamping must happen per row: GREATEST(-1, NULL) is -1 in Postgres, so a
+  // clamp around MAX would report "no vectors" as -1 and skip the fallback.
+  assert.match(String(search?.sql), /MAX\(LEAST\(1, GREATEST\(-1,\s+1 - \(candidate_visual/);
+  assert.match(String(search?.sql), /MAX\(LEAST\(1, GREATEST\(-1,\s+1 - \(candidate_shadow/);
+  assert.doesNotMatch(String(search?.sql), /GREATEST\(-1,\s+MAX\(/);
   assert.equal(search?.params?.[3], 'Xenova/clip-vit-base-patch32');
 
   const insert = calls.find((call) => call.sql.includes('INSERT INTO report_duplicate_candidates'));
