@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+import {
+  generateLocalVisualEmbedding,
+  isLocalVisualEmbeddingEnabled,
+  localVisualEmbeddingModel,
+  LocalVisualEmbeddingError,
+  normalizeEmbedding,
+  setLocalVisualEmbeddingLoaderForTests,
+} from '../src/ai/local_visual_embedding';
+
+const savedEnv = { ...process.env };
+afterEach(() => {
+  setLocalVisualEmbeddingLoaderForTests(undefined);
+  process.env = { ...savedEnv };
+});
+
+const isCode = (code: string, retryable?: boolean) => (error: unknown) =>
+  error instanceof LocalVisualEmbeddingError && error.code === code &&
+  (retryable === undefined || error.retryable === retryable);
+
+test('local embeddings need an explicit flag and default to CLIP ViT-B/32', () => {
+  delete process.env.AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED;
+  assert.equal(isLocalVisualEmbeddingEnabled(), false);
+  process.env.AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED = ' TRUE ';
+  assert.equal(isLocalVisualEmbeddingEnabled(), true);
+  delete process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL;
+  assert.equal(localVisualEmbeddingModel(), 'Xenova/clip-vit-base-patch32');
+});
+
+test('unsupported and empty images fail before the model is loaded', async () => {
+  let loads = 0;
+  setLocalVisualEmbeddingLoaderForTests(async () => { loads += 1; return async () => [1]; });
+  await assert.rejects(
+    generateLocalVisualEmbedding({ image: Buffer.from('x'), mimeType: 'image/heic', model: 'm' }),
+    isCode('UNSUPPORTED_IMAGE_TYPE', false),
+  );
+  await assert.rejects(
+    generateLocalVisualEmbedding({ image: Buffer.alloc(0), mimeType: 'image/jpeg', model: 'm' }),
+    isCode('EMPTY_IMAGE', false),
+  );
+  assert.equal(loads, 0);
+});
+
+test('vectors are unit-normalised, versioned with the revision, and the model loads once', async () => {
+  process.env.AI_LOCAL_IMAGE_EMBEDDING_REVISION = 'abc123';
+  let loads = 0;
+  setLocalVisualEmbeddingLoaderForTests(async (model) => {
+    loads += 1;
+    assert.equal(model, 'Xenova/clip-vit-base-patch32');
+    return async () => new Float32Array([3, 4]);
+  });
+  const input = { image: Buffer.from('jpg'), mimeType: 'image/webp', model: 'Xenova/clip-vit-base-patch32' };
+  const first = await generateLocalVisualEmbedding(input);
+  await generateLocalVisualEmbedding(input);
+  assert.deepEqual(first.vector, [0.6, 0.8]);
+  assert.equal(first.modelVersion, 'Xenova/clip-vit-base-patch32@abc123');
+  assert.equal(loads, 1);
+});
+
+test('a failed model load is retryable and is attempted again on the next job', async () => {
+  let loads = 0;
+  setLocalVisualEmbeddingLoaderForTests(async () => {
+    loads += 1;
+    if (loads === 1) throw new Error('download interrupted');
+    return async () => [1, 0];
+  });
+  const input = { image: Buffer.from('png'), mimeType: 'image/png', model: 'm' };
+  await assert.rejects(generateLocalVisualEmbedding(input), (error: unknown) =>
+    isCode('LOCAL_MODEL_LOAD_FAILED', true)(error) &&
+    (error as Error).cause instanceof Error &&
+    ((error as Error).cause as Error).message === 'download interrupted');
+  assert.deepEqual((await generateLocalVisualEmbedding(input)).vector, [1, 0]);
+  assert.equal(loads, 2);
+});
+
+test('an image the runtime cannot decode fails permanently', async () => {
+  setLocalVisualEmbeddingLoaderForTests(async () => async () => { throw new Error('bad header'); });
+  await assert.rejects(
+    generateLocalVisualEmbedding({ image: Buffer.from('junk'), mimeType: 'image/jpeg', model: 'm' }),
+    isCode('LOCAL_IMAGE_DECODE_FAILED', false),
+  );
+});
+
+test('normalisation rejects empty, non-finite and zero vectors', () => {
+  for (const bad of [[], [Number.NaN, 1], [0, 0]]) {
+    assert.throws(() => normalizeEmbedding(bad), isCode('LOCAL_MODEL_INVALID_OUTPUT'));
+  }
+});

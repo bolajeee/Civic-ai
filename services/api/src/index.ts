@@ -40,6 +40,11 @@ import { isSmsEnabled, isSmsProviderConfigured } from './lib/sms';
 import { isPushDeliveryEnabled } from './lib/firebase-push';
 import { startVisualEmbeddingWorker } from './ai/visual_embedding_worker';
 import { isVisualEmbeddingEnabled } from './ai/visual_embedding';
+import { startLocalVisualEmbeddingWorker } from './ai/local_visual_embedding_worker';
+import {
+  isLocalVisualEmbeddingEnabled,
+  localVisualEmbeddingModel,
+} from './ai/local_visual_embedding';
 import { pool } from './db';
 
 // Set TRUST_PROXY=true behind a reverse proxy so request.ip (used by rate
@@ -61,6 +66,7 @@ const fastify = Fastify({
 let stopAIClassificationWorker = () => {};
 let stopAIEmbeddingWorker = () => {};
 let stopVisualEmbeddingWorker = () => {};
+let stopLocalVisualEmbeddingWorker = () => {};
 let stopDuplicateWorker = () => {};
 let stopClusteringWorker = () => {};
 let stopSeverityWorker = () => {};
@@ -72,6 +78,7 @@ fastify.addHook('onClose', async () => {
   stopAIClassificationWorker();
   stopAIEmbeddingWorker();
   stopVisualEmbeddingWorker();
+  stopLocalVisualEmbeddingWorker();
   stopDuplicateWorker();
   stopClusteringWorker();
   stopSeverityWorker();
@@ -204,6 +211,14 @@ const start = async () => {
     fastify.log.info(
       { enabled: isVisualEmbeddingEnabled() },
       'AI visual embedding worker configuration',
+    );
+    stopLocalVisualEmbeddingWorker = startLocalVisualEmbeddingWorker(fastify.log);
+    fastify.log.info(
+      {
+        enabled: isLocalVisualEmbeddingEnabled(),
+        model: isLocalVisualEmbeddingEnabled() ? localVisualEmbeddingModel() : undefined,
+      },
+      'AI local visual embedding (shadow) worker configuration',
     );
     stopDuplicateWorker = startDuplicateWorker(fastify.log);
     stopClusteringWorker = startClusteringWorker(fastify.log);

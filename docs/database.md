@@ -61,7 +61,7 @@
 - The MVP stores image classification work and results in report_ai_analyses, which is also the durable PostgreSQL-backed job queue.
 - `id`, `report_id`, `model_name`, `model_version`, `analysis_type`, `prediction`, `confidence`, `metadata`
 - Severity (`SEVERITY_ESTIMATION`, migration `20261005130000`) shares the table and queue; its `input_snapshot` JSONB preserves the exact inputs, threshold and rubric version.
-- Semantic embeddings live in `report_embeddings` (pgvector `vector(1536)`, HNSW cosine index). Per-photo visual embeddings live in `report_visual_embeddings` (`vector(1408)`, HNSW cosine index). Both are durable queues with model/version, retry, terminal failure, and audit metadata.
+- Semantic embeddings live in `report_embeddings` (pgvector `vector(1536)`, HNSW cosine index). Per-photo visual embeddings live in `report_visual_embeddings` (`vector(1408)`, HNSW cosine index). Shadow-mode vectors from a self-hosted CLIP-family model live in `report_local_visual_embeddings` (`20261128120000`): unsized `vector` with a `dimensions` column checked against it, unique per `(media_id, model_name)`, and no HNSW index because lookups go by report after the distance filter. Vectors are only compared within one `model_name`. `report_duplicate_candidates.shadow_visual_similarity` / `shadow_visual_model` record what that model would have contributed; they never enter `score`. Both are durable queues with model/version, retry, terminal failure, and audit metadata.
 
 ### 7a. Cluster Priority (`20261005140000_create_cluster_priorities.sql`)
 - `issue_cluster_priority_context`: operator-sourced population / location-importance scores (0-1) with mandatory source, updater and reason; every write is copied to `issue_cluster_priority_context_history`.
