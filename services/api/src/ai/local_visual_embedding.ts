@@ -32,19 +32,32 @@ export function isLocalVisualEmbeddingEnabled(): boolean {
 }
 
 /**
- * CLIP ViT-B/32 is the default because it is the model the proposal names
- * (the Xenova mirror declares MIT). Also supported: SigLIP
- * (`Xenova/siglip-base-patch16-224`) and DINOv2 (`Xenova/dinov2-small`,
- * Apache-2.0 upstream), which is trained for matching the same object across
- * photos rather than describing a scene.
+ * DINOv2-small (Apache-2.0 upstream) is the default: it is trained to match
+ * the same object across photos, and on the first pothole evaluation it told
+ * different potholes on one road apart where CLIP could not, at ~40% less
+ * memory (docs/ai_strategy.md). Also supported: CLIP
+ * (`Xenova/clip-vit-base-patch32`, MIT mirror) and SigLIP
+ * (`Xenova/siglip-base-patch16-224`).
  */
+export const DEFAULT_LOCAL_VISUAL_MODEL = 'Xenova/dinov2-small';
+// The commit the evaluation ran on. Pinned so an upstream re-export cannot
+// silently move the vector space under stored vectors.
+const DEFAULT_LOCAL_VISUAL_REVISION = 'c2bb04a51fab207c420665f1946016107bffc701';
+
 export function localVisualEmbeddingModel(): string {
-  return process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL?.trim() || 'Xenova/clip-vit-base-patch32';
+  return process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL?.trim() || DEFAULT_LOCAL_VISUAL_MODEL;
 }
 
-/** Hub revision. Pin a commit hash in production so vectors stay comparable. */
-export function localVisualEmbeddingRevision(): string {
-  return process.env.AI_LOCAL_IMAGE_EMBEDDING_REVISION?.trim() || 'main';
+/**
+ * Hub revision for a model. A commit hash belongs to one repository, so
+ * AI_LOCAL_IMAGE_EMBEDDING_REVISION applies only to the configured model and
+ * the built-in pin only to the default one; any other model (e.g. a job
+ * queued before the model was changed) gets `main`.
+ */
+export function localVisualEmbeddingRevision(model = localVisualEmbeddingModel()): string {
+  const configured = process.env.AI_LOCAL_IMAGE_EMBEDDING_REVISION?.trim();
+  if (configured && model === localVisualEmbeddingModel()) return configured;
+  return model === DEFAULT_LOCAL_VISUAL_MODEL ? DEFAULT_LOCAL_VISUAL_REVISION : 'main';
 }
 
 export type ImageEmbedder = (image: Buffer) => Promise<ArrayLike<number>>;
@@ -91,7 +104,7 @@ async function loadRuntime(model: string): Promise<ImageEmbedder> {
   const transformers = await import('@huggingface/transformers');
   const cacheDir = process.env.AI_LOCAL_MODEL_CACHE_DIR?.trim();
   if (cacheDir) transformers.env.cacheDir = cacheDir;
-  const options = { revision: localVisualEmbeddingRevision() };
+  const options = { revision: localVisualEmbeddingRevision(model) };
   const processor = await transformers.AutoProcessor.from_pretrained(model, options);
   // CLIP needs its projection head to land in the shared image-text space;
   // SigLIP's vision tower and DINOv2 return the pooled vector directly.
@@ -172,6 +185,6 @@ export async function generateLocalVisualEmbedding(input: {
   }
   return {
     vector: normalizeEmbedding(values),
-    modelVersion: `${input.model}@${localVisualEmbeddingRevision()}`,
+    modelVersion: `${input.model}@${localVisualEmbeddingRevision(input.model)}`,
   };
 }

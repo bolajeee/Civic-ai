@@ -58,6 +58,8 @@ test('local worker embeds one photo and stores its size and model version', asyn
 
   await processOneLocalVisualEmbeddingJob(logger);
 
+  const claim = calls.find((call) => call.sql.includes('FOR UPDATE OF e SKIP LOCKED'));
+  assert.deepEqual(claim?.params, [3, 'Xenova/dinov2-small']);
   const completed = calls.find((call) => call.sql.includes("SET status = 'COMPLETED'"));
   assert.ok(completed);
   assert.match(completed.sql, /report_local_visual_embeddings/);
@@ -130,7 +132,7 @@ test('duplicate search records the shadow similarity without changing the score'
   const calls = await runDuplicateSearch(0.93);
 
   const next = calls.find((call) => call.sql.includes('report_local_visual_embeddings shadow'));
-  assert.deepEqual(next?.params, [false, 'Xenova/clip-vit-base-patch32']);
+  assert.deepEqual(next?.params, [false, 'Xenova/dinov2-small']);
   const search = calls.find((call) => call.sql.includes('AS candidate_id'));
   assert.match(String(search?.sql), /report_shadow\.model_name = \$4::text/);
   // Clamping must happen per row: GREATEST(-1, NULL) is -1 in Postgres, so a
@@ -138,7 +140,7 @@ test('duplicate search records the shadow similarity without changing the score'
   assert.match(String(search?.sql), /MAX\(LEAST\(1, GREATEST\(-1,\s+1 - \(candidate_visual/);
   assert.match(String(search?.sql), /MAX\(LEAST\(1, GREATEST\(-1,\s+1 - \(candidate_shadow/);
   assert.doesNotMatch(String(search?.sql), /GREATEST\(-1,\s+MAX\(/);
-  assert.equal(search?.params?.[3], 'Xenova/clip-vit-base-patch32');
+  assert.equal(search?.params?.[3], 'Xenova/dinov2-small');
 
   const insert = calls.find((call) => call.sql.includes('INSERT INTO report_duplicate_candidates'));
   assert.ok(insert);
@@ -146,7 +148,7 @@ test('duplicate search records the shadow similarity without changing the score'
   assert.equal(insert.params?.[6], '0.9400');
   assert.equal(insert.params?.[4], null);
   assert.equal(insert.params?.[8], 0.93);
-  assert.equal(insert.params?.[9], 'Xenova/clip-vit-base-patch32');
+  assert.equal(insert.params?.[9], 'Xenova/dinov2-small');
 });
 
 test('no shadow vector means no shadow model is recorded either', async () => {

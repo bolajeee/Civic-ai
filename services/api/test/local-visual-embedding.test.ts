@@ -6,6 +6,7 @@ import {
   generateLocalVisualEmbedding,
   isLocalVisualEmbeddingEnabled,
   localVisualEmbeddingModel,
+  localVisualEmbeddingRevision,
   LocalVisualEmbeddingError,
   normalizeEmbedding,
   setLocalVisualEmbeddingLoaderForTests,
@@ -24,13 +25,22 @@ const isCode = (code: string, retryable?: boolean) => (error: unknown) =>
   error instanceof LocalVisualEmbeddingError && error.code === code &&
   (retryable === undefined || error.retryable === retryable);
 
-test('local embeddings need an explicit flag and default to CLIP ViT-B/32', () => {
+test('local embeddings need an explicit flag and default to pinned DINOv2-small', () => {
   delete process.env.AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED;
   assert.equal(isLocalVisualEmbeddingEnabled(), false);
   process.env.AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED = ' TRUE ';
   assert.equal(isLocalVisualEmbeddingEnabled(), true);
   delete process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL;
-  assert.equal(localVisualEmbeddingModel(), 'Xenova/clip-vit-base-patch32');
+  assert.equal(localVisualEmbeddingModel(), 'Xenova/dinov2-small');
+  assert.equal(localVisualEmbeddingRevision(), 'c2bb04a51fab207c420665f1946016107bffc701');
+  // A commit hash belongs to one repository: another model is not given it.
+  process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL = 'Xenova/clip-vit-base-patch32';
+  assert.equal(localVisualEmbeddingRevision(), 'main');
+  process.env.AI_LOCAL_IMAGE_EMBEDDING_REVISION = 'abc123';
+  assert.equal(localVisualEmbeddingRevision(), 'abc123');
+  // A job queued under another model never borrows the configured pin.
+  assert.equal(localVisualEmbeddingRevision('Xenova/dinov2-small'), 'c2bb04a51fab207c420665f1946016107bffc701');
+  assert.equal(localVisualEmbeddingRevision('Xenova/siglip-base-patch16-224'), 'main');
 });
 
 test('unsupported and empty images fail before the model is loaded', async () => {
@@ -48,6 +58,7 @@ test('unsupported and empty images fail before the model is loaded', async () =>
 });
 
 test('vectors are unit-normalised, versioned with the revision, and the model loads once', async () => {
+  process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL = 'Xenova/clip-vit-base-patch32';
   process.env.AI_LOCAL_IMAGE_EMBEDDING_REVISION = 'abc123';
   let loads = 0;
   setLocalVisualEmbeddingLoaderForTests(async (model) => {

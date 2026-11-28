@@ -5,6 +5,7 @@ import {
   generateLocalVisualEmbedding,
   isLocalVisualEmbeddingEnabled,
   LocalVisualEmbeddingError,
+  localVisualEmbeddingModel,
 } from './local_visual_embedding';
 
 // Same queue semantics as visual_embedding_worker.ts (Vertex). Kept as a
@@ -57,9 +58,13 @@ async function claimJob(): Promise<LocalVisualJob | null> {
        WHERE ((e.status = 'PENDING' AND e.next_attempt_at <= NOW())
           OR (e.status = 'PROCESSING' AND e.updated_at < NOW() - INTERVAL '10 minutes'))
          AND e.attempt_count < $1
+         -- Only the configured model: jobs queued under a previous model stay
+         -- put (and resume if it is switched back) instead of making the
+         -- worker reload a different model for every other job.
+         AND e.model_name = $2::text
        ORDER BY e.created_at, e.id LIMIT 1
        FOR UPDATE OF e SKIP LOCKED`,
-      [MAX_ATTEMPTS],
+      [MAX_ATTEMPTS, localVisualEmbeddingModel()],
     );
     if (!candidate.rows[0]) {
       await client.query('COMMIT');
