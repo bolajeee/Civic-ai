@@ -503,6 +503,32 @@ The latest project progress record states that 183 API tests, 21 government web 
 
 Unit and mocked integration tests deliberately avoid paid model calls. The full model-backed AI path, production credentials, physical-device push delivery, production deployment, load/soak behavior, restore drills, and complete end-to-end acceptance remain shipping gates.
 
+### 12.1 Measured pipeline capacity (local scale test, 2026-11-28)
+
+`services/api/scripts/load/scale-test.ts` submits photo reports through the real API and measures each AI stage from the database rows' own timestamps. Run: 300 reports at 4 per second (about 14,000 an hour), each with a unique photo, about 15% of them second reports of an earlier problem 30 m away, spread over five cities. Same seed for both runs, on a 4-core CPU container against the local Supabase stack.
+
+| | One job per worker per 3 s poll | Workers drain their backlog |
+|---|---|---|
+| Submit response, p50 / p95 | 31 / 70 ms | 33 / 151 ms |
+| Whole pipeline caught up after | 997 s (16.6 min) | **101 s** |
+| Report submitted → clustered, p50 / p95 | 463 / 875 s | **17 / 26 s** |
+| Visual embedding (DINOv2-small, CPU), p50 | 425 s | **1.7 s** |
+| Failures at any stage | 0 of 300 | 0 of 300 |
+| Clustering outcomes | 46 assigned, 246 singletons, 8 to review | identical |
+| API process peak memory | 467 MB | 442 MB |
+
+What this supports:
+
+- With the drain loop, the pipeline keeps pace with 4 reports a second: visual embedding finishes within 3 s of submission, and a report is grouped about 17 s after it arrives. The old loop capped every stage near 20 jobs a minute, so a burst of reports waited up to 15 minutes.
+- The change altered speed, not decisions: the same reports produced the same clustering outcomes.
+- The self-hosted visual model fits in the API process: under 470 MB peak, with no per-photo fee and no photo leaving the server.
+
+What it does not show:
+
+- The OpenAI text-embedding call is simulated (300 ms per call, `openai-embeddings-stub.mjs`), so these runs measure throughput, not duplicate quality. That stage is now the slowest (p50 13 s): one call at a time caps it near 3 per second. A few calls in flight would lift it; real provider limits must be measured with a key.
+- Classification, severity and Vertex were off; push and SMS were not exercised.
+- One client IP and the per-IP rate limit (300 requests a minute) bound the offered load, so this is not an HTTP stress test. It is one machine with a local database, not production hosting.
+
 ---
 
 ## 13. Current implementation status and honest limitations
@@ -523,7 +549,7 @@ Unit and mocked integration tests deliberately avoid paid model calls. The full 
 - Physical Android/iOS push delivery and production Firebase/APNs configuration.
 - Complete live/browser validation for every cluster and review view.
 - End-to-end browser password sign-in with a provisioned government account.
-- Production infrastructure, HTTPS/DNS, secret manager, alerting, backups, recovery objectives, app-store signing, privacy/legal readiness, accessibility, load testing, and penetration/security review.
+- Production infrastructure, HTTPS/DNS, secret manager, alerting, backups, recovery objectives, app-store signing, privacy/legal readiness, accessibility, production load and soak testing (a local pipeline scale test is in section 12.1), and penetration/security review.
 
 ### Known AI pipeline risks recorded by the project
 
@@ -575,7 +601,7 @@ The current design is appropriate for an MVP and pilot, but scale should be evid
 
 1. Add query and worker metrics, queue-depth alerts, model spend budgets, and capacity baselines.
 2. Fix the known terminal-failure and out-of-order duplicate-search gaps.
-3. Move background work to a managed queue when polling or database contention becomes material.
+3. Move background work to a managed queue when polling or database contention becomes material. Workers already drain their backlog instead of taking one job per poll; locally this kept pace with 4 reports a second (section 12.1). The next measured bottleneck is the serial text-embedding call.
 4. Separate AI workers into independently deployable services when they need distinct runtimes, GPUs, scaling, or release cycles.
 5. Add a production tile provider or self-hosted policy-compliant map infrastructure.
 6. Introduce CDN/image transformations for high media traffic without making buckets public.

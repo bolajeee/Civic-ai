@@ -31,3 +31,7 @@ Results go to `.visual-eval/scale-<label>.json`.
 - **Off:** classification and severity (hosted chat models) and Vertex.
 - **One client IP:** the API allows 300 requests a minute per IP, so submissions are paced (`--rate`, default 4/s, about 14,000 reports an hour). The test measures whether the pipeline keeps up with that arrival rate, not how many requests the HTTP server can take.
 - Every report gets a unique photo (a deterministic crop, tilt and exposure variant). About 15% are a second report of an earlier problem, 30 m away, so duplicates and clusters occur.
+
+## Results so far
+
+Recorded in [docs/product-and-technical-defense.md](../../../../docs/product-and-technical-defense.md), section 12.1. With seed 1, 300 reports at 4/s: the pipeline caught up 101 s after the first submission with queue draining, against 997 s with one job per poll, with identical clustering outcomes.
