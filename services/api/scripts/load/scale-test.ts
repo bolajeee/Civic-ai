@@ -17,7 +17,9 @@
  *
  * Usage (from services/api):
  *   npx tsx scripts/load/scale-test.ts --reports 300 --label before [--rate 4]
- *     [--concurrency 8] [--api-pid <pid>] [--timeout-min 40]
+ *     [--concurrency 8] [--seed 1] [--api-pid <pid>] [--timeout-min 40]
+ * The same --seed and --reports give the same locations, photos and
+ * duplicate pairs, so two runs differ only in the code under test.
  */
 import crypto from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -151,7 +153,7 @@ async function main() {
   const { accessToken } = await login.json() as { accessToken: string };
 
   // Prepare every photo before the clock starts, so image work is not timed.
-  const runSeed = Date.now() % 1_000_000_000;
+  const runSeed = Number(flag('--seed', '1'));
   const reports = plan(manifest, count, runSeed);
   const bases = new Map<string, Buffer>();
   for (const entry of manifest) bases.set(entry.file, await readFile(path.join(dataDir, entry.file)));
