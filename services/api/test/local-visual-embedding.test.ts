@@ -9,6 +9,9 @@ import {
   setLocalVisualEmbeddingLoaderForTests,
 } from '../src/ai/local_visual_embedding';
 
+for (const name of ['AI_LOCAL_IMAGE_EMBEDDING_MODEL', 'AI_LOCAL_IMAGE_EMBEDDING_REVISION']) {
+  delete process.env[name];
+}
 const savedEnv = { ...process.env };
 afterEach(() => {
   setLocalVisualEmbeddingLoaderForTests(undefined);

@@ -72,7 +72,7 @@ async function nextReportId(): Promise<string | null> {
        -- local inference takes seconds, so the delay is small.
        AND ($2::text IS NULL OR NOT EXISTS (
          SELECT 1 FROM report_local_visual_embeddings shadow
-         WHERE shadow.report_id = r.id AND shadow.model_name = $2
+         WHERE shadow.report_id = r.id AND shadow.model_name = $2::text
            AND shadow.status IN ('PENDING', 'PROCESSING')
        ))
      ORDER BY r.submitted_at, r.id

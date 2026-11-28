@@ -11,6 +11,11 @@ const { processOneLocalVisualEmbeddingJob } = await import('../src/ai/local_visu
 const { setLocalVisualEmbeddingLoaderForTests } = await import('../src/ai/local_visual_embedding');
 const { startDuplicateWorker } = await import('../src/ai/duplicate_worker');
 
+// A developer's .env (loaded by src/db) must not change what these tests see.
+for (const name of ['AI_LOCAL_IMAGE_EMBEDDING_MODEL', 'AI_LOCAL_IMAGE_EMBEDDING_REVISION',
+  'AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED', 'AI_IMAGE_EMBEDDINGS_ENABLED', 'AI_DUPLICATE_DETECTION_ENABLED']) {
+  delete process.env[name];
+}
 const savedEnv = { ...process.env };
 const logger = { error() {} } as unknown as FastifyBaseLogger;
 afterEach(() => {
@@ -81,7 +86,7 @@ test('backfill is keyed by media and model so a model change re-queues every pho
   process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL = 'Xenova/siglip-base-patch16-224';
   const query = mock.method(pool, 'query', async (sql: string, params: unknown[]) => {
     assert.match(sql, /INSERT INTO report_local_visual_embeddings/);
-    assert.match(sql, /e\.model_name = \$1/);
+    assert.match(sql, /e\.model_name = \$1::text/);
     assert.match(sql, /ON CONFLICT \(media_id, model_name\) DO NOTHING/);
     assert.deepEqual(params, [
       'Xenova/siglip-base-patch16-224', ['image/jpeg', 'image/png', 'image/webp'],

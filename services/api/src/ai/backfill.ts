@@ -85,12 +85,14 @@ export async function enqueueMissingLocalVisualEmbeddings(): Promise<number> {
        (report_id, media_id, status, model_name, error_code)
      SELECT m.report_id, m.id,
        CASE WHEN m.media_type = ANY($2::text[]) THEN 'PENDING' ELSE 'SKIPPED' END,
-       $1,
+       $1::text,
        CASE WHEN m.media_type = ANY($2::text[]) THEN NULL ELSE 'UNSUPPORTED_IMAGE_TYPE' END
      FROM report_media m
+     -- $1 is cast at every use: pg sends parameters untyped, and Postgres
+     -- refuses one parameter inferred as two types (42P08).
      WHERE NOT EXISTS (
        SELECT 1 FROM report_local_visual_embeddings e
-       WHERE e.media_id = m.id AND e.model_name = $1
+       WHERE e.media_id = m.id AND e.model_name = $1::text
      )
      ON CONFLICT (media_id, model_name) DO NOTHING`,
     [localVisualEmbeddingModel(), supportedLocalVisualEmbeddingTypes()],
