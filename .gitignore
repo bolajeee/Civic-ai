@@ -53,3 +53,6 @@ apps/citizen/ios/Runner/GeneratedPluginRegistrant.*
 
 # OS generated files
 Thumbs.db
+
+# Visual-embedding evaluation data (third-party images; see scripts/visual-eval)
+.visual-eval/
