@@ -4,8 +4,8 @@ Offline tooling for the CLIP shadow evaluation in [docs/ai-models.md](../../../.
 
 | Step | Script | Needs |
 |---|---|---|
-| 1. Fetch photos | `npx tsx scripts/visual-eval/fetch-images.ts --per-category 12` | Network access to `commons.wikimedia.org` and `upload.wikimedia.org` |
-| 2. Measure | `npx tsx scripts/visual-eval/evaluate.ts` | The model download (first run) from `huggingface.co` and its CDN |
+| 1. Fetch photos | `npx tsx scripts/visual-eval/fetch-images.ts --per-category 12` | `huggingface.co` and its CDN (Roboflow exports), `commons.wikimedia.org` and `upload.wikimedia.org`; the `unzip` CLI |
+| 2. Measure | `npx tsx scripts/visual-eval/evaluate.ts` (pick the model with `AI_LOCAL_IMAGE_EMBEDDING_MODEL`, e.g. `Xenova/dinov2-small`) | The model download (first run) from `huggingface.co` and its CDN |
 | 3. Seed a local stack | `npx tsx scripts/visual-eval/seed-reports.ts` | `npx supabase start`, the API running with `AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED=true` |
 
 Data goes to `services/api/.visual-eval/`, which is gitignored: `images/`, `manifest.json` (source page, author and licence of every file), `results-<model>.json`, and `seed-pairs.json`.

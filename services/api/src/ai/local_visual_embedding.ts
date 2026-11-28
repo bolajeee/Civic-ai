@@ -32,10 +32,11 @@ export function isLocalVisualEmbeddingEnabled(): boolean {
 }
 
 /**
- * CLIP ViT-B/32 is the default because it is the model the proposal names.
- * Its weights licence is not stated on the upstream repo; SigLIP
- * (`Xenova/siglip-base-patch16-224`, Apache-2.0) is supported as the
- * licence-safe alternative. Confirm before production either way.
+ * CLIP ViT-B/32 is the default because it is the model the proposal names
+ * (the Xenova mirror declares MIT). Also supported: SigLIP
+ * (`Xenova/siglip-base-patch16-224`) and DINOv2 (`Xenova/dinov2-small`,
+ * Apache-2.0 upstream), which is trained for matching the same object across
+ * photos rather than describing a scene.
  */
 export function localVisualEmbeddingModel(): string {
   return process.env.AI_LOCAL_IMAGE_EMBEDDING_MODEL?.trim() || 'Xenova/clip-vit-base-patch32';
@@ -48,6 +49,40 @@ export function localVisualEmbeddingRevision(): string {
 
 export type ImageEmbedder = (image: Buffer) => Promise<ArrayLike<number>>;
 
+export type ModelFamily = 'clip' | 'siglip' | 'dinov2';
+
+export function modelFamily(model: string): ModelFamily {
+  if (/dinov2/i.test(model)) return 'dinov2';
+  if (/siglip/i.test(model)) return 'siglip';
+  return 'clip';
+}
+
+interface TensorLike { data?: ArrayLike<number>; dims?: number[] }
+
+/**
+ * Picks the image vector out of a model's outputs. Each family names it
+ * differently; DINOv2 exports do not always include pooler_output, and its
+ * pooler is the (already layer-normed) CLS token, i.e. row 0 of
+ * last_hidden_state, so that is the fallback.
+ */
+export function pickEmbedding(
+  family: ModelFamily,
+  output: Record<string, TensorLike | undefined>,
+): ArrayLike<number> {
+  const invalid = () => new LocalVisualEmbeddingError('LOCAL_MODEL_INVALID_OUTPUT', false);
+  if (family === 'clip') {
+    if (!output.image_embeds?.data) throw invalid();
+    return output.image_embeds.data;
+  }
+  if (output.pooler_output?.data) return output.pooler_output.data;
+  const hidden = output.last_hidden_state;
+  if (family === 'dinov2' && hidden?.data && hidden.dims?.length === 3) {
+    const width = hidden.dims[2];
+    return Array.prototype.slice.call(hidden.data, 0, width) as number[];
+  }
+  throw invalid();
+}
+
 /**
  * Builds the embedder for one model. Isolated so the heavy import (ONNX
  * Runtime native binaries) happens only when the flag is on and a job exists.
@@ -58,19 +93,18 @@ async function loadRuntime(model: string): Promise<ImageEmbedder> {
   if (cacheDir) transformers.env.cacheDir = cacheDir;
   const options = { revision: localVisualEmbeddingRevision() };
   const processor = await transformers.AutoProcessor.from_pretrained(model, options);
-  // SigLIP's vision tower exposes the pooled embedding as pooler_output; CLIP
-  // needs the projection head to land in the shared image-text space.
-  const isSiglip = /siglip/i.test(model);
-  const vision = isSiglip
-    ? await transformers.SiglipVisionModel.from_pretrained(model, options)
-    : await transformers.CLIPVisionModelWithProjection.from_pretrained(model, options);
+  // CLIP needs its projection head to land in the shared image-text space;
+  // SigLIP's vision tower and DINOv2 return the pooled vector directly.
+  const family = modelFamily(model);
+  const vision = family === 'dinov2'
+    ? await transformers.Dinov2Model.from_pretrained(model, options)
+    : family === 'siglip'
+      ? await transformers.SiglipVisionModel.from_pretrained(model, options)
+      : await transformers.CLIPVisionModelWithProjection.from_pretrained(model, options);
   return async (image) => {
     const raw = await transformers.RawImage.fromBlob(new Blob([new Uint8Array(image)]));
     const inputs = await processor(raw);
-    const output = await vision(inputs);
-    const tensor = isSiglip ? output.pooler_output : output.image_embeds;
-    if (!tensor?.data) throw new LocalVisualEmbeddingError('LOCAL_MODEL_INVALID_OUTPUT', false);
-    return tensor.data as ArrayLike<number>;
+    return pickEmbedding(family, await vision(inputs));
   };
 }
 

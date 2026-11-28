@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
+  modelFamily,
+  pickEmbedding,
   generateLocalVisualEmbedding,
   isLocalVisualEmbeddingEnabled,
   localVisualEmbeddingModel,
@@ -89,4 +91,27 @@ test('normalisation rejects empty, non-finite and zero vectors', () => {
   for (const bad of [[], [Number.NaN, 1], [0, 0]]) {
     assert.throws(() => normalizeEmbedding(bad), isCode('LOCAL_MODEL_INVALID_OUTPUT'));
   }
+});
+
+test('model family is chosen from the model id', () => {
+  assert.equal(modelFamily('Xenova/clip-vit-base-patch32'), 'clip');
+  assert.equal(modelFamily('Xenova/siglip-base-patch16-224'), 'siglip');
+  assert.equal(modelFamily('onnx-community/DINOv2-small'), 'dinov2');
+});
+
+test('each family reads its own output, and DINOv2 falls back to the CLS token', () => {
+  const tensor = (data: number[], dims?: number[]) => ({ data: Float32Array.from(data), dims });
+  assert.deepEqual([...pickEmbedding('clip', { image_embeds: tensor([1, 2]) })], [1, 2]);
+  assert.deepEqual([...pickEmbedding('siglip', { pooler_output: tensor([3, 4]) })], [3, 4]);
+  assert.deepEqual([...pickEmbedding('dinov2', { pooler_output: tensor([5, 6]) })], [5, 6]);
+  // [batch=1, tokens=3, width=2]: CLS is the first row.
+  assert.deepEqual(
+    [...pickEmbedding('dinov2', { last_hidden_state: tensor([7, 8, 0, 0, 9, 9], [1, 3, 2]) })],
+    [7, 8],
+  );
+  // CLIP must not silently use an unprojected vector.
+  assert.throws(() => pickEmbedding('clip', { pooler_output: tensor([1]) }),
+    (error: unknown) => error instanceof LocalVisualEmbeddingError);
+  assert.throws(() => pickEmbedding('siglip', { last_hidden_state: tensor([1, 2], [1, 1, 2]) }),
+    (error: unknown) => error instanceof LocalVisualEmbeddingError);
 });

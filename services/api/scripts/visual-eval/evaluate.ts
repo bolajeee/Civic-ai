@@ -99,6 +99,8 @@ async function main() {
   }
   const embedded = manifest.length * 3;
   const msPerPhoto = (performance.now() - started) / embedded;
+  // Whole process after the model is loaded: what the API would grow by.
+  const rssMb = Math.round(process.memoryUsage().rss / 1e6);
 
   const pairs: Pair[] = [];
   for (const entry of manifest) {
@@ -129,7 +131,7 @@ async function main() {
   );
   const thresholds = [0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95];
   const result = {
-    model, revision: localVisualEmbeddingRevision(), photos: manifest.length, msPerPhoto,
+    model, revision: localVisualEmbeddingRevision(), photos: manifest.length, msPerPhoto, rssMb,
     same: byKind('same'), hardNegative: byKind('hardNegative'), easyNegative: byKind('easyNegative'),
     perCategoryHard, sweep: sweep(pairs, thresholds),
     closestHardNegatives: pairs.filter((p) => p.kind === 'hardNegative')
@@ -138,7 +140,7 @@ async function main() {
 
   const fmt = (s: ReturnType<typeof summarise>) => !s ? 'n=   0' :
     `n=${String(s.n).padStart(4)}  min ${s.min.toFixed(3)}  p10 ${s.p10.toFixed(3)}  median ${s.median.toFixed(3)}  p90 ${s.p90.toFixed(3)}  max ${s.max.toFixed(3)}`;
-  console.log(`\n${msPerPhoto.toFixed(0)} ms per photo (${embedded} embeddings)\n`);
+  console.log(`\n${msPerPhoto.toFixed(0)} ms per photo (${embedded} embeddings), process RSS ${rssMb} MB\n`);
   console.log(`same problem    ${fmt(result.same)}`);
   console.log(`hard negative   ${fmt(result.hardNegative)}`);
   console.log(`easy negative   ${fmt(result.easyNegative)}\n`);
