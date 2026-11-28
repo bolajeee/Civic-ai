@@ -26,17 +26,20 @@ export function startDuplicateWorker(logger: FastifyBaseLogger): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
 
-  const schedule = () => {
-    if (!stopped) timer = setTimeout(runOnce, POLL_INTERVAL_MS);
+  // Drain a backlog without waiting a full poll interval between jobs; an
+  // empty queue or a failed poll waits the full interval.
+  const schedule = (worked: boolean) => {
+    if (!stopped) timer = setTimeout(runOnce, worked ? 0 : POLL_INTERVAL_MS);
   };
 
   const runOnce = async () => {
+    let worked = false;
     try {
-      await processOneReport(logger);
+      worked = await processOneReport(logger);
     } catch {
       logger.error('Duplicate search poll failed');
     } finally {
-      schedule();
+      schedule(worked);
     }
   };
 
@@ -82,9 +85,9 @@ async function nextReportId(): Promise<string | null> {
   return result.rows[0]?.id ?? null;
 }
 
-async function processOneReport(logger: FastifyBaseLogger): Promise<void> {
+async function processOneReport(logger: FastifyBaseLogger): Promise<boolean> {
   const reportId = await nextReportId();
-  if (!reportId) return;
+  if (!reportId) return false;
 
   try {
     await searchDuplicates(reportId);
@@ -100,6 +103,7 @@ async function processOneReport(logger: FastifyBaseLogger): Promise<void> {
     );
     logger.error({ err: error, reportId }, 'Duplicate search failed');
   }
+  return true;
 }
 
 async function searchDuplicates(reportId: string): Promise<void> {

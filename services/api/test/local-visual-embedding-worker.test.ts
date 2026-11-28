@@ -56,7 +56,7 @@ test('local worker embeds one photo and stores its size and model version', asyn
   const fetch = mock.method(globalThis, 'fetch', async () => new Response('{}'));
   setLocalVisualEmbeddingLoaderForTests(async () => async () => new Float32Array(512).fill(2));
 
-  await processOneLocalVisualEmbeddingJob(logger);
+  assert.equal(await processOneLocalVisualEmbeddingJob(logger), true);
 
   const claim = calls.find((call) => call.sql.includes('FOR UPDATE OF e SKIP LOCKED'));
   assert.deepEqual(claim?.params, [3, 'Xenova/dinov2-small']);
@@ -72,12 +72,26 @@ test('local worker embeds one photo and stores its size and model version', asyn
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('an empty queue reports no work, so the loop waits instead of spinning', async () => {
+  mock.method(pool, 'connect', async () => ({
+    async query(sql: string) {
+      return sql.includes('FOR UPDATE OF e SKIP LOCKED') ? { rows: [] } : { rows: [], rowCount: 0 };
+    },
+    release() {},
+  }));
+  const loads = { count: 0 };
+  setLocalVisualEmbeddingLoaderForTests(async () => { loads.count += 1; return async () => [1]; });
+  assert.equal(await processOneLocalVisualEmbeddingJob(logger), false);
+  assert.equal(loads.count, 0);
+});
+
 test('a retryable load failure goes back to PENDING with a delay', async () => {
   const calls: Call[] = [];
   mockClaim(calls);
   setLocalVisualEmbeddingLoaderForTests(async () => { throw new Error('offline'); });
 
-  await processOneLocalVisualEmbeddingJob(logger);
+  // A failed job still changed state (PENDING with a delay), so it counts as work.
+  assert.equal(await processOneLocalVisualEmbeddingJob(logger), true);
 
   const failed = calls.find((call) => call.sql.includes('error_code = $3'));
   assert.ok(failed);

@@ -10,15 +10,17 @@ export function startPushWorker(logger: FastifyBaseLogger): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const run = async () => {
-    try { await processOnePush(logger); }
+    let worked = false;
+    try { worked = await processOnePush(logger); }
     catch (error) { logger.error({ err: error }, 'Push notification poll failed'); }
-    finally { if (!stopped) timer = setTimeout(run, POLL_MS); }
+    // Drain a backlog; wait the full interval only when idle or failing.
+    finally { if (!stopped) timer = setTimeout(run, worked ? 0 : POLL_MS); }
   };
   void run();
   return () => { stopped = true; if (timer) clearTimeout(timer); };
 }
 
-export async function processOnePush(logger: FastifyBaseLogger): Promise<void> {
+export async function processOnePush(logger: FastifyBaseLogger): Promise<boolean> {
   const client = await pool.connect();
   let job: any;
   try {
@@ -38,7 +40,7 @@ export async function processOnePush(logger: FastifyBaseLogger): Promise<void> {
        LIMIT 1 FOR UPDATE OF d SKIP LOCKED`,
     );
     job = result.rows[0];
-    if (!job) { await client.query('COMMIT'); return; }
+    if (!job) { await client.query('COMMIT'); return false; }
     await client.query(
       `UPDATE citizen_push_deliveries SET status = 'PROCESSING', attempt_count = attempt_count + 1,
        updated_at = NOW(), error_code = NULL WHERE id = $1`, [job.id],
@@ -69,4 +71,5 @@ export async function processOnePush(logger: FastifyBaseLogger): Promise<void> {
     }
     logger.error({ deliveryId: job.id, errorCode: failure.code, retryScheduled: retry }, 'Push delivery failed');
   }
+  return true;
 }

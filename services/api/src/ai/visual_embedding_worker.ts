@@ -23,13 +23,16 @@ export function startVisualEmbeddingWorker(logger: FastifyBaseLogger): () => voi
   if (!isVisualEmbeddingEnabled()) return () => {};
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  // Drain a backlog without waiting a full poll interval between jobs; an
+  // empty queue or a failed poll waits the full interval.
   const run = async () => {
+    let worked = false;
     try {
-      await processOneVisualEmbeddingJob(logger);
+      worked = await processOneVisualEmbeddingJob(logger);
     } catch (error) {
       logger.error({ err: error }, 'Visual embedding queue poll failed');
     } finally {
-      if (!stopped) timer = setTimeout(run, POLL_INTERVAL_MS);
+      if (!stopped) timer = setTimeout(run, worked ? 0 : POLL_INTERVAL_MS);
     }
   };
   void run();
@@ -79,9 +82,9 @@ async function claimJob(): Promise<VisualJob | null> {
   }
 }
 
-export async function processOneVisualEmbeddingJob(logger: FastifyBaseLogger): Promise<void> {
+export async function processOneVisualEmbeddingJob(logger: FastifyBaseLogger): Promise<boolean> {
   const job = await claimJob();
-  if (!job) return;
+  if (!job) return false;
   try {
     const image = await downloadImage(job.storage_key);
     const result = await generateVisualEmbedding({
@@ -112,4 +115,5 @@ export async function processOneVisualEmbeddingJob(logger: FastifyBaseLogger): P
       'Visual embedding job failed',
     );
   }
+  return true;
 }
