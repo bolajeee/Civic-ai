@@ -27,13 +27,16 @@ export function startLocalVisualEmbeddingWorker(logger: FastifyBaseLogger): () =
   if (!isLocalVisualEmbeddingEnabled()) return () => {};
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  // Drain a backlog without waiting a full poll interval between jobs; an
+  // empty queue or a failed poll waits the full interval.
   const run = async () => {
+    let worked = false;
     try {
-      await processOneLocalVisualEmbeddingJob(logger);
+      worked = await processOneLocalVisualEmbeddingJob(logger);
     } catch (error) {
       logger.error({ err: error }, 'Local visual embedding queue poll failed');
     } finally {
-      if (!stopped) timer = setTimeout(run, POLL_INTERVAL_MS);
+      if (!stopped) timer = setTimeout(run, worked ? 0 : POLL_INTERVAL_MS);
     }
   };
   void run();
@@ -87,9 +90,9 @@ async function claimJob(): Promise<LocalVisualJob | null> {
   }
 }
 
-export async function processOneLocalVisualEmbeddingJob(logger: FastifyBaseLogger): Promise<void> {
+export async function processOneLocalVisualEmbeddingJob(logger: FastifyBaseLogger): Promise<boolean> {
   const job = await claimJob();
-  if (!job) return;
+  if (!job) return false;
   try {
     const image = await downloadImage(job.storage_key);
     const result = await generateLocalVisualEmbedding({
@@ -128,4 +131,5 @@ export async function processOneLocalVisualEmbeddingJob(logger: FastifyBaseLogge
       'Local visual embedding job failed',
     );
   }
+  return true;
 }

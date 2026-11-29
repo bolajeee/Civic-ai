@@ -37,24 +37,28 @@ async function run(options: {
   };
   const connect = mock.method(pool, 'connect', async () => client);
   let error: unknown;
-  try { await processOneClusterReport(); } catch (err) { error = err; }
+  let worked: boolean | undefined;
+  try { worked = await processOneClusterReport(); } catch (err) { error = err; }
   finally { connect.mock.restore(); }
   assert.equal(released, true);
-  return { calls, error };
+  return { calls, error, worked };
 }
 
 test('a busy lock or empty queue commits without any writes', async () => {
   for (const options of [{ locked: true }, { empty: true }]) {
-    const { calls, error } = await run(options);
+    const { calls, error, worked } = await run(options);
     assert.equal(error, undefined);
+    // false makes the loop wait a full interval: no spinning on a held lock.
+    assert.equal(worked, false);
     assert.equal(calls.at(-1)?.sql, 'COMMIT');
     assert.ok(!calls.some((c) => c.sql.includes('INSERT')));
   }
 });
 
 test('singleton membership and decision commit together', async () => {
-  const { calls, error } = await run();
+  const { calls, error, worked } = await run();
   assert.equal(error, undefined);
+  assert.equal(worked, true);
   assert.deepEqual(calls.find((c) => c.sql.includes('INSERT INTO issue_cluster_reports'))?.params,
     ['report', 'singleton', null, 'SYSTEM']);
   assert.equal(calls.find((c) => c.sql.includes('INSERT INTO report_cluster_decisions'))?.params?.[1], 'SINGLETON');

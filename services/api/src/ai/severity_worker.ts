@@ -17,9 +17,11 @@ export function startSeverityWorker(logger: FastifyBaseLogger): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const run = async () => {
-    try { await processOneSeverityJob(logger); }
+    let worked = false;
+    try { worked = await processOneSeverityJob(logger); }
     catch (error) { logger.error({ err: error }, 'AI severity queue poll failed'); }
-    finally { if (!stopped) timer = setTimeout(run, 3_000); }
+    // Drain a backlog; wait the full interval only when idle or failing.
+    finally { if (!stopped) timer = setTimeout(run, worked ? 0 : 3_000); }
   };
   void run();
   return () => { stopped = true; if (timer) clearTimeout(timer); };
@@ -53,9 +55,9 @@ async function claimJob(): Promise<SeverityJob | null> {
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { client.release(); }
 }
-export async function processOneSeverityJob(logger: FastifyBaseLogger): Promise<void> {
+export async function processOneSeverityJob(logger: FastifyBaseLogger): Promise<boolean> {
   const job = await claimJob();
-  if (!job) return;
+  if (!job) return false;
   try {
     let snapshot = job.input_snapshot;
     if (!snapshot) {
@@ -81,7 +83,7 @@ export async function processOneSeverityJob(logger: FastifyBaseLogger): Promise<
         `UPDATE report_ai_analyses SET input_snapshot = $2::jsonb
          WHERE id = $1 AND status = 'PROCESSING' AND attempt_count = $3 RETURNING id`,
         [job.id, JSON.stringify(snapshot), job.attempt_count]);
-      if (!saved.rowCount) return;
+      if (!saved.rowCount) return true;
     }
     const image = await downloadImage(snapshot.storageKey);
     const severity = await estimateReportSeverity({ image, mimeType: snapshot.mimeType,
@@ -106,4 +108,5 @@ export async function processOneSeverityJob(logger: FastifyBaseLogger): Promise<
       [job.id, canRetry ? 'PENDING' : 'FAILED', code, delay, job.attempt_count]);
     logger.error({ analysisId: job.id, errorCode: code, retryScheduled: canRetry }, 'AI severity job failed');
   }
+  return true;
 }

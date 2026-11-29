@@ -12,13 +12,16 @@ export function startClusteringWorker(logger: FastifyBaseLogger): () => void {
   if (!isClusteringEnabled()) return () => {};
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
+  // Drain a backlog without waiting a full poll interval between jobs; an
+  // empty queue or a failed poll waits the full interval.
   const runOnce = async () => {
+    let worked = false;
     try {
-      await processOneClusterReport();
+      worked = await processOneClusterReport();
     } catch (err) {
       logger.error({ err }, 'Issue clustering poll failed');
     } finally {
-      if (!stopped) timer = setTimeout(runOnce, POLL_INTERVAL_MS);
+      if (!stopped) timer = setTimeout(runOnce, worked ? 0 : POLL_INTERVAL_MS);
     }
   };
   void runOnce();
@@ -29,7 +32,7 @@ export function startClusteringWorker(logger: FastifyBaseLogger): () => void {
 }
 
 /** One short, database-only transaction; restart-safe and serialized across workers. */
-export async function processOneClusterReport(): Promise<void> {
+export async function processOneClusterReport(): Promise<boolean> {
   const client = await pool.connect();
   const config = { ...clusteringConfig(), radiusMeters: duplicateConfig().radiusMeters };
   let processingError: unknown;
@@ -41,8 +44,10 @@ export async function processOneClusterReport(): Promise<void> {
       `SELECT pg_try_advisory_xact_lock(61005, 1) AS acquired`,
     );
     if (!lock.rows[0]?.acquired) {
+      // Another worker is clustering: not work done here, so wait a full
+      // interval rather than spin against its lock.
       await client.query('COMMIT');
-      return;
+      return false;
     }
     const next = await client.query<{
       id: string; category_id: string; location_id: string | null; status: string;
@@ -56,7 +61,7 @@ export async function processOneClusterReport(): Promise<void> {
     const report = next.rows[0];
     if (!report) {
       await client.query('COMMIT');
-      return;
+      return false;
     }
 
     // A savepoint allows a poison report to get a durable FAILED marker while
@@ -73,7 +78,7 @@ export async function processOneClusterReport(): Promise<void> {
           [report.id, CLUSTERING_VERSION, JSON.stringify(config)],
         );
         await client.query('COMMIT');
-        return;
+        return true;
       }
 
       // Only same-category open reports in open clusters are eligible. Compare
@@ -156,4 +161,5 @@ export async function processOneClusterReport(): Promise<void> {
     client.release();
   }
   if (processingError) throw processingError;
+  return true;
 }

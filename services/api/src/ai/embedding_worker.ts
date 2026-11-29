@@ -24,17 +24,20 @@ export function startEmbeddingWorker(logger: FastifyBaseLogger): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
 
-  const schedule = () => {
-    if (!stopped) timer = setTimeout(runOnce, POLL_INTERVAL_MS);
+  // Drain a backlog without waiting a full poll interval between jobs; an
+  // empty queue or a failed poll waits the full interval.
+  const schedule = (worked: boolean) => {
+    if (!stopped) timer = setTimeout(runOnce, worked ? 0 : POLL_INTERVAL_MS);
   };
 
   const runOnce = async () => {
+    let worked = false;
     try {
-      await processOneJob(logger);
+      worked = await processOneJob(logger);
     } catch (error) {
       logger.error({ err: error }, 'AI embedding queue poll failed');
     } finally {
-      schedule();
+      schedule(worked);
     }
   };
 
@@ -115,9 +118,9 @@ async function claimJob(): Promise<EmbeddingJob | null> {
   }
 }
 
-async function processOneJob(logger: FastifyBaseLogger): Promise<void> {
+async function processOneJob(logger: FastifyBaseLogger): Promise<boolean> {
   const job = await claimJob();
-  if (!job) return;
+  if (!job) return false;
 
   try {
     const source = await query<{
@@ -185,4 +188,5 @@ async function processOneJob(logger: FastifyBaseLogger): Promise<void> {
       'AI embedding job failed',
     );
   }
+  return true;
 }

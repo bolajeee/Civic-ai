@@ -7,16 +7,18 @@ export function startPriorityWorker(logger: FastifyBaseLogger): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const run = async () => {
-    try { await processOneClusterPriority(); }
+    let worked = false;
+    try { worked = await processOneClusterPriority(); }
     catch (err) { logger.error({ err }, 'Cluster priority calculation failed'); }
-    finally { if (!stopped) timer = setTimeout(run, 3_000); }
+    // Drain a backlog; wait the full interval only when idle or failing.
+    finally { if (!stopped) timer = setTimeout(run, worked ? 0 : 3_000); }
   };
   void run();
   return () => { stopped = true; if (timer) clearTimeout(timer); };
 }
 
 /** Queue lock + consistent evidence snapshot; no model calls or citizen writes. */
-export async function processOneClusterPriority(): Promise<void> {
+export async function processOneClusterPriority(): Promise<boolean> {
   const client = await pool.connect();
   let calculationError: unknown;
   try {
@@ -26,7 +28,7 @@ export async function processOneClusterPriority(): Promise<void> {
        WHERE next_run_at <= NOW() ORDER BY next_run_at, issue_cluster_id
        LIMIT 1 FOR UPDATE SKIP LOCKED`);
     const job = jobs.rows[0];
-    if (!job) { await client.query('COMMIT'); return; }
+    if (!job) { await client.query('COMMIT'); return false; }
     await client.query('SAVEPOINT priority_calculation');
     try {
       const clusterRows = await client.query<{ status: string; calculated_at: Date; grouping_review_pending: boolean }>(
@@ -84,4 +86,5 @@ export async function processOneClusterPriority(): Promise<void> {
   } catch (error) { await client.query('ROLLBACK'); throw error; }
   finally { client.release(); }
   if (calculationError) throw calculationError;
+  return true;
 }

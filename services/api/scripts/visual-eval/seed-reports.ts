@@ -1,9 +1,18 @@
 /**
- * Seeds a LOCAL stack with the evaluation photos as real citizen reports, so
- * the whole pipeline runs on them: upload -> storage -> job rows -> visual
- * embedding workers -> (with text embeddings on) duplicates and clustering.
+ * Seeds the evaluation photos as real citizen reports, so the whole pipeline
+ * runs on them: upload -> storage -> job rows -> visual embedding workers ->
+ * (with text embeddings on) duplicates and clustering.
  *
- * Layout in Lagos, per category, so the database holds the cases that matter:
+ * Targets (see targets.ts for the guards):
+ * - local (default): API and database on this machine.
+ * - demo: the hosted demo Supabase project only. Needs
+ *   DEMO_SUPABASE_PROJECT_REF, --confirm <ref>, DATABASE_URL for that project,
+ *   DEMO_SEED_PASSWORD, and an API (--api) that writes to the same database;
+ *   the first report is read back from DATABASE_URL to prove it.
+ * Remove seeded data with cleanup-seed.ts.
+ *
+ * Layout across five cities, per category, so the database holds the cases
+ * that matter:
  * - every even photo sits on its own grid point, 1 km from any other;
  * - every odd photo is a DIFFERENT problem of the same category 120 m from the
  *   even one before it (inside the 200 m duplicate radius: must stay apart);
@@ -12,12 +21,13 @@
  * seed-pairs.json lists those pairs; this script reads the shadow vectors
  * back and prints their pgvector similarity once the worker has run.
  *
- * Refuses to run against anything but localhost. Idempotent: reruns reuse
- * the same clientSubmissionId per photo, which the API deduplicates.
+ * Idempotent: reruns reuse the same clientSubmissionId per photo, which the
+ * API deduplicates.
  *
  * Usage (from services/api, with the API running and
  * AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED=true):
- *   npx tsx scripts/visual-eval/seed-reports.ts [--api http://127.0.0.1:3000] [--data .visual-eval]
+ *   npx tsx scripts/visual-eval/seed-reports.ts [--target local|demo] [--confirm <ref>]
+ *     [--api http://127.0.0.1:3000] [--data .visual-eval]
  */
 import crypto from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -26,11 +36,37 @@ import pg from 'pg';
 import 'dotenv/config';
 import { syntheticViews } from './evaluate';
 import type { ManifestEntry } from './fetch-images';
+import { resolveSeedTarget } from './targets';
 
-const LAGOS = { lat: 6.5244, lng: 3.3792 };
+// Inside the nigeria_states polygons, so set_location_state() assigns a state
+// and STATE-level operators see only their own city's reports in a demo.
+const CITIES = [
+  { name: 'Lagos', lat: 6.5244, lng: 3.3792 },
+  { name: 'Abuja', lat: 9.0765, lng: 7.3986 },
+  { name: 'Port Harcourt', lat: 4.8156, lng: 7.0498 },
+  { name: 'Ibadan', lat: 7.3775, lng: 3.947 },
+  { name: 'Kano', lat: 12.0022, lng: 8.592 },
+];
 const METERS_PER_DEG_LAT = 111_320;
-const SEED_EMAIL = 'visual-eval-seed@civicai.test';
-const SEED_PASSWORD = 'visual-eval-seed-only';
+// A fixed password is fine on localhost; a hosted project needs its own.
+const LOCAL_SEED_PASSWORD = 'visual-eval-seed-only';
+
+// Operators read these in a demo, so they sound like reports, not test data.
+const DESCRIPTIONS: Record<string, string[]> = {
+  POTHOLE: [
+    'Deep pothole in the middle of the lane. Cars swerve into oncoming traffic to avoid it.',
+    'Road surface has broken up and the hole keeps growing after rain.',
+    'Pothole near the junction, hard to see at night.',
+  ],
+  FLOODING: ['Street floods after every heavy rain and the drain is blocked.', 'Water stands on the road for days; pedestrians cannot pass.'],
+  WASTE: ['Refuse dumped by the roadside and not collected for weeks.', 'Overflowing waste blocking the drainage channel.'],
+  STREETLIGHT: ['Streetlight out for over a week; the stretch is completely dark at night.', 'Damaged streetlight pole leaning over the walkway.'],
+  WATER_LEAK: ['Burst pipe leaking clean water onto the road.', 'Water main leaking for days, the road is getting washed out.'],
+};
+const describe = (category: string, index: number) => {
+  const options = DESCRIPTIONS[category] ?? ['Problem reported by a resident.'];
+  return options[index % options.length];
+};
 
 const offset = (lat: number, lng: number, northMeters: number, eastMeters: number) => ({
   lat: lat + northMeters / METERS_PER_DEG_LAT,
@@ -43,13 +79,6 @@ function submissionId(key: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-function assertLocal(url: string, what: string) {
-  const host = new URL(url).hostname;
-  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
-    throw new Error(`${what} must point at a local stack, got ${host}`);
-  }
-}
-
 async function main() {
   const args = process.argv.slice(2);
   const flag = (name: string, fallback: string) => {
@@ -59,8 +88,17 @@ async function main() {
   const api = flag('--api', 'http://127.0.0.1:3000');
   const dataDir = path.resolve(flag('--data', '.visual-eval'));
   const databaseUrl = process.env.DATABASE_URL ?? '';
-  assertLocal(api, '--api');
-  assertLocal(databaseUrl.replace(/^postgres(ql)?:/, 'http:'), 'DATABASE_URL');
+  const target = resolveSeedTarget({
+    target: flag('--target', 'local'),
+    confirm: flag('--confirm', ''),
+    databaseUrl,
+    apiUrl: api,
+    allowlistedRef: process.env.DEMO_SUPABASE_PROJECT_REF,
+  });
+  const seedPassword = target.target === 'local'
+    ? LOCAL_SEED_PASSWORD : process.env.DEMO_SEED_PASSWORD ?? '';
+  if (seedPassword.length < 12) throw new Error('--target demo needs DEMO_SEED_PASSWORD (12+ characters)');
+  console.log(`Seeding ${target.target}${target.projectRef ? ` project ${target.projectRef}` : ''} as ${target.seedEmail}`);
 
   const manifest = JSON.parse(await readFile(path.join(dataDir, 'manifest.json'), 'utf8')) as ManifestEntry[];
   const db = new pg.Pool({ connectionString: databaseUrl });
@@ -73,20 +111,21 @@ async function main() {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   await post('/api/auth/register', {
-    fullName: 'Visual eval seed', email: SEED_EMAIL, password: SEED_PASSWORD, nin: '00000000000',
+    fullName: 'Demo resident', email: target.seedEmail, password: seedPassword, nin: '00000000000',
   }); // 400 on reruns: the account already exists
-  const login = await post('/api/auth/login', { email: SEED_EMAIL, password: SEED_PASSWORD });
+  const login = await post('/api/auth/login', { email: target.seedEmail, password: seedPassword });
   if (!login.ok) throw new Error(`login failed: ${login.status} ${await login.text()}`);
   const { accessToken } = await login.json() as { accessToken: string };
 
+  let verifiedWrite = false;
   async function submit(key: string, entry: ManifestEntry, image: Buffer, mimeType: string,
-    at: { lat: number; lng: number }, note: string): Promise<string> {
+    at: { lat: number; lng: number; city: string }, note: string): Promise<string> {
     const form = new FormData();
     form.set('clientSubmissionId', submissionId(key));
     form.set('categoryId', categories.get(entry.category)!);
     // Attribution travels with the report, as the licences require.
-    form.set('description', `${note}. Photo: ${entry.title} by ${entry.author}, ${entry.licence} (${entry.sourcePage})`.slice(0, 2000));
-    form.set('address', 'Visual-eval seed, Lagos');
+    form.set('description', `${note}\n\nPhoto: ${entry.title} by ${entry.author}, ${entry.licence} (${entry.sourcePage})`.slice(0, 2000));
+    form.set('address', `${at.city}, Nigeria`);
     form.set('latitude', at.lat.toFixed(6));
     form.set('longitude', at.lng.toFixed(6));
     form.set('accuracy', '8');
@@ -96,6 +135,15 @@ async function main() {
     });
     const body = await response.json() as { report?: { id: string }; error?: string };
     if (!body.report?.id) throw new Error(`report ${key} failed: ${response.status} ${body.error ?? ''}`);
+    if (!verifiedWrite) {
+      // The API has its own DATABASE_URL. If it is not the one the guard
+      // checked, stop before a second report lands somewhere unintended.
+      const found = await db.query('SELECT 1 FROM reports WHERE id = $1', [body.report.id]);
+      if (found.rowCount !== 1) {
+        throw new Error(`The API at ${api} is not writing to the ${target.target} database; stopped after one report (${body.report.id})`);
+      }
+      verifiedWrite = true;
+    }
     return body.report.id;
   }
 
@@ -105,22 +153,27 @@ async function main() {
     byCategory.set(entry.category, [...(byCategory.get(entry.category) ?? []), entry]);
   }
   let cell = 0;
+  const at = (city: typeof CITIES[number], north: number, east: number) =>
+    ({ ...offset(city.lat, city.lng, north, east), city: city.name });
   for (const [category, entries] of byCategory) {
-    let anchor = LAGOS;
+    let anchor = at(CITIES[0], 0, 0);
     let anchorReport = '';
     for (const [index, entry] of entries.entries()) {
       const image = await readFile(path.join(dataDir, entry.file));
       if (index % 2 === 0) {
-        anchor = offset(LAGOS.lat, LAGOS.lng, Math.floor(cell / 8) * 1000, (cell % 8) * 1000);
+        // Round-robin over cities, then a 1 km grid inside each city.
+        const city = CITIES[cell % CITIES.length];
+        const slot = Math.floor(cell / CITIES.length);
+        anchor = at(city, Math.floor(slot / 6) * 1000, (slot % 6) * 1000);
         cell += 1;
-        anchorReport = await submit(entry.file, entry, image, entry.mimeType, anchor, `${category} seed`);
+        anchorReport = await submit(entry.file, entry, image, entry.mimeType, anchor, describe(category, index));
         const [reshoot] = await syntheticViews(image);
         const twin = await submit(`${entry.file}#reshoot`, entry, reshoot, 'image/jpeg',
-          offset(anchor.lat, anchor.lng, 30, 0), `${category} seed, second citizen`);
+          { ...offset(anchor.lat, anchor.lng, 30, 0), city: anchor.city }, describe(category, index + 1));
         pairs.push({ kind: 'duplicate', a: anchorReport, b: twin, category, meters: 30 });
       } else {
         const report = await submit(entry.file, entry, image, entry.mimeType,
-          offset(anchor.lat, anchor.lng, 0, 120), `${category} seed, different problem nearby`);
+          { ...offset(anchor.lat, anchor.lng, 0, 120), city: anchor.city }, describe(category, index + 2));
         pairs.push({ kind: 'differentNearby', a: anchorReport, b: report, category, meters: 120 });
       }
     }

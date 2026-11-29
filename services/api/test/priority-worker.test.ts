@@ -31,14 +31,16 @@ async function run(options: { empty?: boolean; failure?: boolean; closed?: boole
   mock.method(pool, 'connect', async () => client);
   const fetch = mock.method(globalThis, 'fetch', async () => { throw new Error('No model call expected'); });
   let error: unknown;
-  try { await processOneClusterPriority(); } catch (e) { error = e; }
+  let worked: boolean | undefined;
+  try { worked = await processOneClusterPriority(); } catch (e) { error = e; }
   assert.equal(released, true);
   assert.equal(fetch.mock.callCount(), 0);
-  return { calls, error };
+  return { calls, error, worked };
 }
 test('empty queue commits and concurrent jobs use SKIP LOCKED', async () => {
-  const { calls, error } = await run({ empty: true });
+  const { calls, error, worked } = await run({ empty: true });
   assert.equal(error, undefined);
+  assert.equal(worked, false);
   assert.equal(calls.at(-1)?.sql, 'COMMIT');
   assert.ok(!calls.some(c => c.sql.includes('INSERT')));
   assert.equal(calls[0].sql, 'BEGIN ISOLATION LEVEL REPEATABLE READ');
