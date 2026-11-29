@@ -18,7 +18,9 @@ The citizen app also has **SOS**: it finds emergency facilities nearby and alert
 - **API**: Node.js + TypeScript on **Fastify**
 - **Database**: Supabase **Postgres 17** with **PostGIS** (locations, map, radius search) and **pgvector** (report embeddings)
 - **Object storage**: Supabase Storage (report photos)
-- **AI**: TypeScript background workers that run **inside the API process** (`services/api/src/ai`). They do classification, severity, text and image embeddings, duplicate detection, clustering and priority. Each worker is off by default and is switched on with an `AI_*_ENABLED` flag. There is no separate AI service.
+- **AI**: TypeScript background workers that run **inside the API process** (`services/api/src/ai`). They do classification, severity, text and image embeddings, duplicate detection, clustering and priority. Each worker is off by default and is switched on with an `AI_*_ENABLED` flag, and drains its queue while there is work. There is no separate AI service.
+  - Hosted models: OpenAI (classification, severity, text embeddings) and Vertex AI (image embeddings).
+  - Self-hosted, in shadow mode: DINOv2-small image embeddings on CPU (`AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED`). Its similarity is recorded next to Vertex's and does not change scores yet.
 
 For more detail, read [docs/architecture.md](docs/architecture.md) and [docs/ai_strategy.md](docs/ai_strategy.md).
 
@@ -37,6 +39,8 @@ Civic-Ai/
 │       │   ├── routes/   # HTTP routes
 │       │   └── ...
 │       ├── scripts/      # Invite, facility import and validation scripts
+│       │   ├── visual-eval/  # Licensed test photos, model evaluation, seeding and cleanup
+│       │   └── load/         # Pipeline scale test
 │       ├── test/
 │       └── .env.example
 ├── supabase/
@@ -77,15 +81,28 @@ cp .env.example .env
 
 Edit `services/api/.env` and change only these values:
 
-- `SUPABASE_SERVICE_ROLE_KEY`: the `service_role` key that `npx supabase status` printed
+- `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: the `API_URL` and `SERVICE_ROLE_KEY` that `npx supabase status -o env` prints
 - `JWT_SECRET`: any long random string
 
-`DATABASE_URL` and `SUPABASE_URL` already point at local Supabase. Leave the AI, SMS and push settings off for a first run.
+`DATABASE_URL` already points at local Supabase. Leave the AI, SMS and push settings off for a first run.
+
+**Local HTTPS.** `supabase/config.toml` enables `[api.tls]`, so local Supabase serves `https://127.0.0.1:54321` with a self-signed certificate. Node refuses that certificate by default, and photo uploads fail. Save it once (from the repo root, with Supabase running) and point Node at it:
 
 ```bash
-npm run dev            # http://localhost:3000, restarts on changes
-npm test               # optional: runs the API test suite
+openssl s_client -connect 127.0.0.1:54321 -showcerts </dev/null 2>/dev/null | awk '/BEGIN CERT/,/END CERT/' > supabase/.temp/local-ca.pem
 ```
+
+```bash
+NODE_EXTRA_CA_CERTS=../../supabase/.temp/local-ca.pem npm run dev   # http://localhost:3000, restarts on changes
+```
+
+In PowerShell, set the variable first (`openssl` ships with Git for Windows; run the first command in Git Bash if PowerShell does not find it):
+
+```powershell
+$env:NODE_EXTRA_CA_CERTS = "..\..\supabase\.temp\local-ca.pem"; npm run dev
+```
+
+`npm test` needs neither: it mocks the database and storage.
 
 Optional: to load the SOS emergency facilities, run this from `services/api`:
 
@@ -128,15 +145,25 @@ flutter run --dart-define=API_BASE_URL=http://<your-lan-ip>:3000
 
 Email and password sign-up works without extra setup. Google and Apple sign-in need more `--dart-define` values (see [docs/citizen-auth.md](docs/citizen-auth.md)), and so do push notifications (see [docs/notifications.md](docs/notifications.md)).
 
+### 5. Test with seeded reports
+
+To fill the local database with real photo reports and watch the AI pipeline (shadow image embeddings, duplicates, clustering) work on them, follow [docs/start.md](docs/start.md). The seeded data lives only in your local Supabase; `scripts/visual-eval/cleanup-seed.ts` removes it.
+
 ## Documentation
 
+- [Local Testing Guide](docs/start.md)
 - [Architecture Overview](docs/architecture.md)
+- [Product and Technical Defense](docs/product-and-technical-defense.md) (design rationale, measured capacity)
 - [Project Progress & MVP Scope](docs/progress.md)
 - [Production Shipping Checklist](docs/shipping.md)
 - [Database Schema & Migrations](docs/database.md)
 - [AI Strategy & Pipeline](docs/ai_strategy.md)
+- [AI Models: Hosted vs Self-Hosted](docs/ai-models.md) (the shadow-model migration path and decision log)
 - [Citizen Authentication Setup](docs/citizen-auth.md)
 - [Government Accounts & Invites](docs/government-accounts.md)
 - [Push Notifications](docs/notifications.md)
 - [SOS](docs/sos.md)
 - [Hardening](docs/hardening.md)
+- API contracts: [citizen reports](docs/reports-api.md), [government dashboard](docs/government-dashboard-api.md), [map](docs/government-map-api.md), [reports](docs/government-reports-api.md), [clusters](docs/government-clusters-api.md), [reporting](docs/government-reporting-api.md)
+- [Visual-embedding evaluation and seeding scripts](services/api/scripts/visual-eval/README.md)
+- [Pipeline scale test](services/api/scripts/load/README.md)
