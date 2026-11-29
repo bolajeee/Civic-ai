@@ -1,6 +1,6 @@
 # Visual-embedding evaluation
 
-Offline tooling for the CLIP shadow evaluation in [docs/ai-models.md](../../../../docs/ai-models.md) (section 7). Nothing here runs in CI or production.
+Offline tooling for the self-hosted image-model evaluation in [docs/ai-models.md](../../../../docs/ai-models.md) (section 7). Nothing here runs in CI or production.
 
 | Step | Script | Needs |
 |---|---|---|

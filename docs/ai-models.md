@@ -1,6 +1,6 @@
 # AI Models: Hosted APIs vs Open-Source
 
-**Status: Proposed. On hold until we run the evaluation below.** Nothing in this document is built. The current system is unchanged.
+**Status (2026-11-29): steps 1–3 of the migration path (section 6) are built.** A self-hosted DINOv2-small image model runs in shadow mode next to Vertex and does not change scores. The switch itself (steps 4–6) waits on threshold calibration and a Vertex comparison. Results so far are in section 11.
 Written 2026-11-23. Research links checked on the same date.
 
 ## 1. Why this document exists
@@ -25,6 +25,7 @@ The candidate replacement for photo comparison is a CLIP-family model. The idea 
 | Severity | [severity.ts](../services/api/src/ai/severity.ts) | OpenAI chat, `gpt-6-luna`, rubric `civic-severity-v1` | photo + category, description, location → level, confidence, 4 evidence fields | `report_ai_analyses` | `AI_SEVERITY_ENABLED` | Billed per call |
 | Text embedding | [embedding.ts](../services/api/src/ai/embedding.ts) | OpenAI `text-embedding-3-small` | category + description + address + **classification evidence** → `vector(1536)` | `report_embeddings` | `AI_EMBEDDINGS_ENABLED` | Billed, very small |
 | Visual embedding | [visual_embedding.ts](../services/api/src/ai/visual_embedding.ts) | Google Vertex `multimodalembedding@001`, region `us-central1` | one JPEG/PNG photo → `vector(1408)` | `report_visual_embeddings` | `AI_IMAGE_EMBEDDINGS_ENABLED` | Billed per image |
+| Visual embedding, shadow (added 2026-11-28) | [local_visual_embedding.ts](../services/api/src/ai/local_visual_embedding.ts) | DINOv2-small (Apache-2.0) via Transformers.js on CPU, in the API process | one JPEG/PNG/WebP photo → `vector(384)` | `report_local_visual_embeddings` | `AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED` | None (RAM) |
 | Duplicates | [duplicates.ts](../services/api/src/ai/duplicates.ts), [duplicate_worker.ts](../services/api/src/ai/duplicate_worker.ts) | Postgres (PostGIS + pgvector) | 0.3 geo + 0.3 visual + 0.3 semantic + 0.1 category, or 0.4 / 0.4 / 0.2 when a report has no visual vector | `report_duplicate_candidates` | `AI_DUPLICATE_DETECTION_ENABLED` | None |
 | Clustering | [clustering.ts](../services/api/src/ai/clustering.ts) | Postgres | auto-assign at score ≥ 0.85 unless the runner-up is within 0.05 | `issue_clusters`, `report_cluster_decisions` | `AI_CLUSTERING_ENABLED` | None |
 | Priority | [priority.ts](../services/api/src/ai/priority.ts) | Postgres | weighted formula using accepted severity | `issue_cluster_priority_*` | `AI_PRIORITY_ENABLED` | None |
@@ -107,11 +108,13 @@ These apply to any model swap, mainly the visual embedding:
 8. **Tests.** [ai-clients.test.ts](../services/api/test/ai-clients.test.ts) and [visual-embedding.test.ts](../services/api/test/visual-embedding.test.ts) mock HTTP. A local model needs an injectable embedder so tests stay offline and fast.
 9. **Config and docs.** New flags, a model path or cache setting, and updates to `.env.example`, [ai_strategy.md](ai_strategy.md) and [shipping.md](shipping.md). The Vertex credentials could then be removed.
 
-## 6. Proposed migration path (held)
+## 6. Migration path
 
-1. Add an embedder interface beside `generateVisualEmbedding`, with a local CLIP/SigLIP implementation behind a new flag. Keep Vertex as is.
-2. Create a new table (or column) sized for the new model, with its own HNSW index and `model_name` recorded.
-3. Run both models in parallel ("shadow mode"): store both vectors, keep scoring with Vertex, and log what the new model would have decided.
+Steps 1–3 are done (2026-11-28); 4–6 are open.
+
+1. **Done.** Add an embedder beside `generateVisualEmbedding`, with a local implementation behind a new flag (`AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED`). Built for CLIP, SigLIP and DINOv2; the default became DINOv2-small after the evaluation. Vertex is unchanged.
+2. **Done, with one change.** A new table, `report_local_visual_embeddings`, unique per `(media_id, model_name)`. The vector is unsized instead of fixed, so a model change needs no migration, and it has no HNSW index: the duplicate query narrows by distance first and then looks vectors up by report.
+3. **Done.** Both models run; the duplicate worker stores `shadow_visual_similarity` and `shadow_visual_model` on each candidate, filtered by model, and keeps scoring with Vertex.
 4. Recalibrate the thresholds on the evaluation data and real shadow data. Bump `DUPLICATE_SCORING_VERSION`.
 5. Switch the duplicate query to the new vectors, filtered by model. Re-embed the backlog.
 6. After a stable period, turn off Vertex and remove its credentials.
@@ -190,4 +193,7 @@ Cost per report = classification call + severity call + text embedding + visual 
 | Date | Decision | Evidence |
 |---|---|---|
 | 2026-11-23 | Proposed: evaluate CLIP/SigLIP for visual embeddings; keep severity and text embedding hosted; trial zero-shot classification. On hold. | This document |
-| — | *(to be filled after the evaluation)* | — |
+| 2026-11-28 | Built steps 1–3 behind a flag. Vertex unchanged. | PR #11 |
+| 2026-11-28 | CLIP ViT-B/32 rejected for duplicates: different potholes on one road score almost as high as the same pothole (median 0.869 vs 0.917; precision 0.24 at recall 0.71 at a 0.90 threshold). | 40 CC BY 4.0 pothole photos, `scripts/visual-eval` |
+| 2026-11-28 | DINOv2-small adopted as the shadow default: different potholes median 0.738, precision 0.99 at recall 0.88 at 0.90, ~505 MB process vs ~840 MB with CLIP. DINOv2-base was worse at twice the memory. Re-shoots were synthetic, so recall is an upper bound. | Same set, [ai_strategy.md](ai_strategy.md) |
+| — | *(open)* Vertex on the same set, real multi-angle photos, the other four categories, then thresholds and `DUPLICATE_SCORING_VERSION` | — |

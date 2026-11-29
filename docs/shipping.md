@@ -1,6 +1,7 @@
 # CivicAI Shipping Checklist
 
-Last readiness audit: 2026-10-15 (Africa/Lagos)
+Last readiness audit: 2026-10-15 (Africa/Lagos). Partial re-check of tests,
+migrations and pipeline throughput: 2026-11-29 (see below).
 
 Use this document for a production release of the API, government dashboard,
 and citizen mobile app. A checked item needs reproducible evidence (CI run,
@@ -14,6 +15,7 @@ following release gates remain open:
 - [ ] Complete the broader security and least-privilege audit.
 - [ ] Fix the two documented AI pipeline ordering/failure gaps and add regression tests.
 - [ ] Configure and live-validate the implemented Vertex image-vector embedding and visual-similarity path, or explicitly disable its feature flag for release.
+- [ ] Decide whether the self-hosted shadow image model (`AI_LOCAL_IMAGE_EMBEDDINGS_ENABLED`, DINOv2-small) ships enabled. If it does: bake the model into the image (`AI_LOCAL_MODEL_CACHE_DIR`) or allow `huggingface.co` and its CDN, keep the pinned revision, and size the host for about 430 MB more RAM. It does not change scores until thresholds are recalibrated ([ai_strategy.md](ai_strategy.md)).
 - [ ] Configure a production-approved model and key, then validate the complete AI pipeline end to end.
 - [ ] Validate government password sign-in and the remaining cluster/review browser flows against a provisioned environment.
 - [ ] Configure and live-validate the implemented push notification path.
@@ -29,6 +31,14 @@ following release gates remain open:
 - [x] Government web: 21 tests pass and the Vite production build succeeds.
 - [x] Live government database validation passes for overview, priority modes, map, reports, authorization, and rolled-back fixtures.
 - [x] Citizen static analysis reports no issues and all 48 tests pass.
+
+## Re-checked 2026-11-29 (cloud development container, local Supabase)
+
+- [x] API: 271 tests pass and the TypeScript production build succeeds.
+- [x] Government web: 23 tests pass and the Vite production build succeeds.
+- [x] Citizen: 85 tests and `flutter analyze` pass in CI (Flutter is not installed in the container, so they were not run there).
+- [x] All 33 migrations apply in order to an empty local Supabase (`supabase start`), including `20261128120000_create_report_local_visual_embeddings.sql`.
+- [x] Local pipeline scale test: 300 photo reports at 4 per second, zero failures; every report clustered within 26 s at p95 ([product-and-technical-defense.md, section 12.1](product-and-technical-defense.md#121-measured-pipeline-capacity-local-scale-test-2026-11-28)). Text embeddings were simulated; this is not a production load test.
 
 ## 1. Release scope and ownership
 
@@ -56,7 +66,7 @@ following release gates remain open:
 - [ ] Back up the production database and verify restore into an isolated environment.
 - [ ] Record the production migration level before deployment.
 - [ ] Review every unapplied migration for locks, runtime, data backfills, extension requirements, and rollback behavior.
-- [ ] Apply all migrations in order and verify all 23 expected versions are recorded.
+- [ ] Apply all migrations in order and verify all 33 expected versions are recorded.
 - [ ] Verify PostgreSQL extensions required by the schema, including PostGIS and pgvector.
 - [ ] Verify uniqueness and foreign-key constraints for users, refresh tokens, reports, client submission IDs, clusters, memberships, report versions, and approvals.
 - [ ] Confirm the reports object-storage bucket exists, is private, and has the intended retention/CORS policy.
@@ -71,6 +81,7 @@ following release gates remain open:
 - [ ] Store and rotate `DATABASE_URL`, `JWT_SECRET`, `PASSWORD_RESET_PEPPER`, `SUPABASE_SERVICE_ROLE_KEY`, email credentials, OAuth settings, AI credentials, and `METRICS_TOKEN` in the deployment secret manager.
 - [ ] Set `CORS_ORIGINS` to exact production government origins; verify unlisted origins are rejected.
 - [ ] Set `TRUST_PROXY=true` only behind a trusted proxy and verify client IP handling/rate limits there.
+- [ ] Set `PUBLIC_BASE_URL` to the API's public https origin so SOS tracking links sent by SMS are https ([sos.md](sos.md)).
 - [ ] Replace per-instance in-memory rate limiting or explicitly accept its limits for the deployed instance count.
 - [ ] Confirm refresh-token rotation, logout, logout-all, password reset, invite revocation, suspended accounts, and session expiry in production-like tests.
 - [ ] Verify all government authorization decisions re-check current database role/status.
@@ -91,6 +102,7 @@ following release gates remain open:
 - [ ] Configure `OPENAI_API_KEY` only on the API server and set each `AI_*_ENABLED` flag deliberately.
 - [ ] Grant a least-privilege service account Vertex prediction access; store `VERTEX_AI_CLIENT_EMAIL` and `VERTEX_AI_PRIVATE_KEY` in the secret manager and validate `multimodalembedding@001` in the selected region before enabling `AI_IMAGE_EMBEDDINGS_ENABLED`.
 - [ ] Establish model spend limits, request timeouts, retry limits, concurrency, and alert thresholds.
+- [ ] Measure text-embedding throughput with the real provider. The worker makes one call at a time, so it tops out near 1 / call latency (about 3 a second at 300 ms) and was the slowest stage in the local scale test.
 - [ ] Submit controlled reports and verify classification -> embedding -> duplicate search -> clustering -> severity -> priority.
 - [ ] Verify low-confidence, refusal, malformed output, unsupported media, timeout, rate-limit, and permanent-failure behavior.
 - [ ] Verify manual cluster corrections and approvals remain authoritative after worker restarts/retries.
@@ -172,7 +184,7 @@ following release gates remain open:
 - [ ] Run live object-storage signing/retrieval validation with the explicit storage option in a safe environment.
 - [ ] Run end-to-end tests for the complete MVP success journey, including generated PDF and resolution status.
 - [ ] Run concurrency/idempotency tests for repeated submissions, token refresh, worker claims, cluster actions, version allocation, and approvals.
-- [ ] Run load/soak tests for report uploads, signed-image access, dashboard queries, AI queues, and PDF generation.
+- [ ] Run load/soak tests for report uploads, signed-image access, dashboard queries, AI queues, and PDF generation. `services/api/scripts/load/scale-test.ts` covers the AI queues on a local stack; repeat it against staging with real providers.
 - [ ] Run accessibility, responsive-layout, browser, physical-device, poor-network, and recovery testing.
 - [ ] Save all reports and link them from the release record.
 
@@ -181,6 +193,7 @@ following release gates remain open:
 - [ ] Create reviewed, reproducible deployment manifests for the API and government web app.
 - [ ] Pin runtime versions (Node, Flutter, Java/Android, Xcode/iOS) and dependency lockfiles.
 - [ ] Configure separate development, staging, and production projects/databases/buckets/secrets.
+- [ ] Never set `DEMO_SUPABASE_PROJECT_REF` to a production project; the demo seed scripts write only to the project it names.
 - [ ] Configure HTTPS domains, DNS, certificates, CDN/proxy behavior, and health checks.
 - [ ] Verify `/api/health/live`, `/api/health/ready`, and authenticated `/api/metrics` from the monitoring network.
 - [ ] Add alerts for readiness, 5xx rate, latency, memory, database saturation, storage failures, worker backlog/failures, email failures, and AI spend/errors.

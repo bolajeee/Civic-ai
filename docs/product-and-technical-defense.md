@@ -233,7 +233,7 @@ The government client is a responsive React and TypeScript web application focus
 | API and workers | Node.js, TypeScript, Fastify, Zod | Shared language with the web client, high I/O concurrency, schema validation, low-overhead HTTP server |
 | Data | PostgreSQL, PostGIS, pgvector through Supabase-hosted services | Transactions, relational integrity, geographic queries, and vector search in one source of truth |
 | Media | Private S3-compatible/Supabase object storage | Keeps large binary media outside database rows while supporting signed temporary access |
-| AI providers | OpenAI-compatible vision/text APIs and Vertex AI multimodal embeddings | Pretrained capability reduces MVP training cost and time; provider use remains feature-gated |
+| AI providers | OpenAI-compatible vision/text APIs and Vertex AI multimodal embeddings; DINOv2-small run in-process on CPU (shadow mode) | Pretrained capability reduces MVP training cost and time; provider use remains feature-gated. The self-hosted image model has no per-photo fee and keeps photos on our servers |
 | Push | Firebase Cloud Messaging HTTP v1 | Cross-platform device delivery with server-side credentials |
 | Validation | Node test runner, Flutter tests/analyzer, TypeScript builds, live rollback-safe scripts, CI | Covers pure logic, API contracts, UI behavior, compilation, and selected database behavior |
 
@@ -248,7 +248,7 @@ flowchart TB
 
     subgraph Application
       API[Fastify REST API]
-      W[Background workers]
+      W[Background workers, incl. in-process DINOv2 image model]
     end
 
     subgraph Data
@@ -335,7 +335,7 @@ The PostgreSQL-backed queue was selected for the MVP because the job and its sou
 1. **Image classification:** Suggests a category and supporting visual evidence. The citizen-selected category remains unchanged.
 2. **Severity estimation:** Suggests `LOW`, `MODERATE`, `HIGH`, `CRITICAL`, or `UNSURE` using a fixed rubric. Low confidence results remain visible but are not accepted as a severity input.
 3. **Semantic embedding:** Creates a 1,536-dimensional vector from category, description, address, and available classification evidence.
-4. **Visual embedding:** Creates a 1,408-dimensional vector for supported JPEG/PNG report photographs through Vertex AI.
+4. **Visual embedding:** Creates a 1,408-dimensional vector for supported JPEG/PNG report photographs through Vertex AI. A self-hosted DINOv2-small model also embeds every JPEG/PNG/WebP photo in shadow mode: its similarity is stored beside Vertex's for calibration and does not change scores. On 40 pothole photos it told different potholes on one road apart (precision 0.99 at recall 0.88 at a 0.90 threshold) where CLIP could not ([ai_strategy.md](ai_strategy.md)).
 5. **Duplicate candidate search:** Compares open reports within a configurable geographic radius and stores the strongest candidates and component signals.
 6. **Issue clustering:** Automatically assigns only strong, unambiguous same-category candidates. Otherwise it creates a singleton and a review proposal.
 7. **Priority calculation:** Produces a transparent score or an incomplete range from cluster evidence and verified context.
@@ -499,7 +499,7 @@ The project uses several levels of evidence:
 6. **Browser interaction checks:** important government workflows have been exercised with controlled API responses, including responsive and failure states.
 7. **Continuous integration:** pull requests and the main branch run API and government tests/builds plus Flutter analysis/tests.
 
-The latest project progress record states that 183 API tests, 21 government web tests, and 48 Flutter tests pass, with clean builds/analyzer as applicable. These numbers are a repository status snapshot, not a permanent quality guarantee; they should be refreshed before the defense or release.
+As of 2026-11-29, 271 API tests and 23 government web tests pass with clean production builds, and the 85 Flutter tests and analyzer pass in CI. These numbers are a repository status snapshot, not a permanent quality guarantee; they should be refreshed before the defense or release.
 
 Unit and mocked integration tests deliberately avoid paid model calls. The full model-backed AI path, production credentials, physical-device push delivery, production deployment, load/soak behavior, restore drills, and complete end-to-end acceptance remain shipping gates.
 
@@ -537,7 +537,8 @@ What it does not show:
 
 - Citizen authentication, reporting, history, details, offline queue, notifications, profile/settings, and report receipts.
 - Government authentication/admin, overview, map, report search/details, cluster/evidence views, grouping explanations, review queue, and administrator cluster corrections.
-- Durable classification, semantic embedding, visual embedding, duplicate, clustering, severity, priority, and push worker implementations.
+- Durable classification, semantic embedding, visual embedding, duplicate, clustering, severity, priority, and push worker implementations; workers drain their backlog instead of taking one job per poll.
+- Self-hosted DINOv2-small image embeddings in shadow mode, with an offline evaluation, a guarded seed/cleanup for local and demo databases, and a reproducible pipeline scale test (section 12.1).
 - Live report compilation, PDF/print, immutable versions, approval, and reporting audit history.
 - Core hardening: rate limits, safe errors, redacted logs, health/readiness, metrics, graceful shutdown, automated tests, and CI.
 
@@ -745,6 +746,7 @@ CivicAI was designed around a practical principle: public-sector AI must improve
 
 - [Architecture overview](architecture.md)
 - [AI strategy and pipeline](ai_strategy.md)
+- [AI models: hosted vs self-hosted](ai-models.md)
 - [Project progress and implementation status](progress.md)
 - [Database and migrations](database.md)
 - [Citizen report API](reports-api.md)
@@ -755,4 +757,7 @@ CivicAI was designed around a practical principle: public-sector AI must improve
 - [Government reporting API](government-reporting-api.md)
 - [Hardening operations](hardening.md)
 - [Production shipping checklist](shipping.md)
+- [Local testing guide](start.md)
+- [Visual-embedding evaluation and seeding](../services/api/scripts/visual-eval/README.md)
+- [Pipeline scale test](../services/api/scripts/load/README.md)
 

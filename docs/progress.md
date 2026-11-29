@@ -95,7 +95,7 @@ parsing and router redirects.
 - [x] Focused image classifier, confidence score, and durable PostgreSQL queue (code and migration ready; OpenAI key configuration pending; default model name `gpt-6-luna` unverified)
 - [x] Embeddings generation (semantic text embeddings via pgvector queue; code and migration ready, OpenAI key configuration pending)
 - [x] Image-vector embeddings and visual-similarity scoring (durable per-photo 1,408-dimensional Vertex multimodal jobs, backfill, retries, maximum cross-photo cosine signal, versioned visual weighting with explicit fallback, and government evidence are implemented with client/worker/scoring tests; migration, credentials, billing controls, and live validation remain pending)
-- [x] Self-hosted CLIP-family visual embeddings in shadow mode (`report_local_visual_embeddings`, in-process Transformers.js worker, backfill per model, shadow similarity recorded on duplicate candidates without affecting scores; unit-tested with an injected runtime and migration/worker SQL checked on Postgres 16 + pgvector; first real-model run on 40 pothole photos shows CLIP ViT-B/32 does not separate different potholes on the same road while DINOv2-small does (precision 0.99 / recall 0.88 at 0.90 on synthetic re-shoots), see docs/ai_strategy.md; other categories, Vertex comparison and threshold calibration not yet done — see docs/ai-models.md)
+- [x] Self-hosted visual embeddings in shadow mode (default DINOv2-small at a pinned revision; CLIP and SigLIP supported) — `report_local_visual_embeddings`, in-process Transformers.js worker, backfill per model, shadow similarity recorded on duplicate candidates without affecting scores; unit-tested with an injected runtime and migration/worker SQL checked on Postgres 16 + pgvector; first real-model run on 40 pothole photos shows CLIP ViT-B/32 does not separate different potholes on the same road while DINOv2-small does (precision 0.99 / recall 0.88 at 0.90 on synthetic re-shoots), see docs/ai_strategy.md; other categories, Vertex comparison and threshold calibration not yet done; see docs/ai-models.md
 - [x] Queue workers drain their backlog instead of one job per 3 s poll; local scale test (300 reports at 4/s, same seed): pipeline caught up after 101 s instead of 997 s, submit-to-cluster p50 17 s instead of 463 s, identical clustering outcomes (docs/product-and-technical-defense.md, section 12.1)
 - [x] Guarded seed targets (local, hosted demo project) and a seed cleanup that never bypasses append-only audit tables
 - [x] Duplicate candidates detection (geo + visual + semantic + category scoring with an explicit no-vector fallback; code and migration ready, not yet run against a database)
@@ -226,4 +226,8 @@ is clean and all 48 citizen tests pass. All 21 previously existing repository
 migrations are recorded in the configured development database; the notification
 and visual-embedding migrations are implemented but have not yet been applied or
 live-validated.
+Re-check 2026-11-29: 271 API tests and 23 government web tests pass with clean
+builds; the 85 citizen tests and analyzer pass in CI; all 33 migrations apply in
+order to an empty local Supabase. The local pipeline scale test is in
+[product-and-technical-defense.md, section 12.1](product-and-technical-defense.md#121-measured-pipeline-capacity-local-scale-test-2026-11-28).
 See [Shipping Checklist](shipping.md) for the remaining release gates.
